@@ -7,10 +7,8 @@ import {
   Eye,
   EyeOff,
   Lock,
-  Monitor,
-  Moon,
   ShieldCheck,
-  Sun,
+  Sparkles,
   User,
 } from 'lucide-react';
 import { MyCgcLogo } from '@/components/Logo';
@@ -24,11 +22,8 @@ import {
   saveCachedSnapshot,
   saveRememberedStudentId,
   saveSealedSessionToken,
-  saveSettings,
 } from '@/lib/storage';
 import type { PortalSnapshot, ThemeMode } from '@/types/portal';
-
-const THEME_CYCLE: ThemeMode[] = ['auto', 'dark', 'light'];
 
 /**
  * Focused Spines Login Page (/login):
@@ -76,12 +71,13 @@ export default function ErpLoginPage() {
     return () => mq.removeEventListener('change', apply);
   }, [theme]);
 
-  const cycleTheme = () => {
-    const idx = THEME_CYCLE.indexOf(theme);
-    const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length] ?? 'auto';
-    setTheme(next);
-    const cur = loadSettings();
-    saveSettings({ ...cur, theme: next });
+  const enterDemoMode = () => {
+    try {
+      sessionStorage.setItem('cgc_demo_mode', '1');
+    } catch {
+      // Ignore sessionStorage restriction
+    }
+    router.push('/?demo=1');
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -114,6 +110,7 @@ export default function ErpLoginPage() {
       await saveCachedDateLogs(data.snapshot.dateLogs);
       await saveCachedSnapshot(data.snapshot);
       try {
+        sessionStorage.removeItem('cgc_demo_mode');
         sessionStorage.setItem('cgc_mate_just_logged_in', '1');
       } catch {
         // Ignore sessionStorage restriction
@@ -129,39 +126,13 @@ export default function ErpLoginPage() {
   };
 
   return (
-    <div className="min-h-dvh relative flex flex-col justify-between px-4 sm:px-6 login-safe-frame bg-[var(--bg-ground)]">
+    <div className="min-h-dvh relative flex flex-col justify-center px-4 sm:px-6 login-safe-frame bg-[var(--bg-ground)]">
       {/* Uniform Minimal Dotted-Square Pattern */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
         <div className="tab-pattern-overlay" />
       </div>
 
-      <div className="relative z-10 mx-auto w-full max-w-md flex items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-2.5">
-          <MyCgcLogo size={32} />
-          <span className="font-display text-base tracking-tight text-[var(--text-ink)]">
-            <span className="font-extrabold">My</span>{' '}
-            <span className="font-semibold opacity-75">CGC</span>
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={cycleTheme}
-          aria-label={`Theme: ${theme === 'auto' ? 'System' : theme}`}
-          className="spine-control min-h-[36px] px-3 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]"
-        >
-          {theme === 'auto' ? (
-            <Monitor className="h-3.5 w-3.5" />
-          ) : theme === 'dark' ? (
-            <Moon className="h-3.5 w-3.5" />
-          ) : (
-            <Sun className="h-3.5 w-3.5" />
-          )}
-          <span className="capitalize">{theme === 'auto' ? 'System' : theme}</span>
-        </button>
-      </div>
-
-      <main className="relative z-10 mx-auto w-full max-w-md my-auto py-8">
+      <main className="relative z-10 mx-auto w-full max-w-md py-6">
         <div className="spine-card p-6 sm:p-8 space-y-6">
           <div className="flex items-center gap-3.5">
             <MyCgcLogo size={52} />
@@ -267,32 +238,35 @@ export default function ErpLoginPage() {
                 </div>
               )}
 
-              <button
-                type="submit"
-                className="w-full min-h-[44px] rounded-[8px] bg-[var(--brand-spine)] px-4 py-2.5 text-sm font-semibold text-[var(--brand-ink)] inline-flex items-center justify-center gap-2 hover:opacity-90"
-              >
-                <span>Sign in</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              <div className="space-y-2.5">
+                <button
+                  type="submit"
+                  className="w-full min-h-[44px] rounded-[8px] bg-[var(--brand-spine)] px-4 py-2.5 text-sm font-semibold text-[var(--brand-ink)] inline-flex items-center justify-center gap-2 hover:opacity-90"
+                >
+                  <span>Sign in</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={enterDemoMode}
+                  className="spine-control w-full min-h-[42px] !rounded-[8px] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-ink)] inline-flex items-center justify-center gap-2"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
+                  <span>Try Live Demo</span>
+                </button>
+              </div>
             </form>
           )}
 
           <div className="pt-4 border-t border-[var(--border-rule)] flex items-start gap-2.5 text-xs text-[var(--text-mute)]">
             <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--status-safe)' }} />
             <span>
-              Direct HTTPS login to student.cgc.ac.in via an encrypted HttpOnly session cookie. Passwords are never saved to browser storage.
+              Encrypted HTTPS session with student.cgc.ac.in. Passwords are never saved to this device.
             </span>
           </div>
         </div>
       </main>
-
-      <footer className="relative z-10 mx-auto w-full max-w-md text-center text-xs text-[var(--text-mute)]">
-        <span className="font-display">
-          <strong className="font-extrabold text-[var(--text-secondary)]">My</strong>{' '}
-          <span className="font-semibold opacity-75">CGC</span>
-        </span>{' '}
-        · Structured Student Dashboard with an improved UI.
-      </footer>
     </div>
   );
 }

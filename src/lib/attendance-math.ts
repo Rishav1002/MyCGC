@@ -67,11 +67,14 @@ export function computeAttendanceStats(
   total: number,
   goalPct: number
 ): AttendanceStats {
-  const safeGoal = Math.min(99, Math.max(1, goalPct));
+  const safeGoal = Math.min(100, Math.max(1, goalPct));
   const pct = total > 0 ? (present / total) * 100 : 0;
   const g = safeGoal / 100;
   const safeToSkip = pct >= safeGoal ? Math.max(0, Math.floor((present - g * total) / g)) : 0;
-  const mustAttend = pct >= safeGoal ? 0 : Math.max(0, Math.ceil((g * total - present) / (1 - g)));
+  const mustAttend =
+    pct >= safeGoal || safeGoal >= 100
+      ? 0
+      : Math.max(0, Math.ceil((g * total - present) / (1 - g)));
 
   let status: AttendanceStatus = 'critical';
   if (pct >= safeGoal + 5) status = 'safe';

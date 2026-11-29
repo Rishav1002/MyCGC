@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { ChevronDown, Minus, Plus, RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { CountUp } from '@/components/CountUp';
 import { computeAttendanceStats } from '@/lib/attendance-math';
 import { formatPct } from '@/lib/format';
 import type { AttendanceStatus, SubjectAttendance } from '@/types/portal';
@@ -97,7 +96,9 @@ export function SubjectCard({
       ? activeStats.safeToSkip > 0
         ? `Safe to Skip ${activeStats.safeToSkip}`
         : `On ${goalPct}%`
-      : `Attend ${activeStats.mustAttend}`
+      : goalPct >= 100
+        ? `${Math.max(0, simTotal - simPresent)} missed`
+        : `Attend ${activeStats.mustAttend}`
     : activeStats.pct >= goalPct
       ? `Above ${goalPct}%`
       : `Below ${goalPct}%`;
@@ -133,12 +134,7 @@ export function SubjectCard({
             className="tnum font-display text-lg sm:text-xl font-extrabold leading-none"
             style={{ color: badge.color }}
           >
-            <CountUp
-              value={activeStats.pct}
-              decimals={2}
-              replayKey={animateKey}
-              suffix="%"
-            />
+            {formatPct(activeStats.pct)}%
           </div>
           <span
             className="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
@@ -154,11 +150,10 @@ export function SubjectCard({
         <div className="relative h-2 w-full rounded-full bg-[var(--bg-inset)] overflow-hidden">
           <div
             className="absolute top-0 bottom-0 w-0.5 bg-[var(--text-ink)] z-10"
-            style={{ left: `${Math.min(99, Math.max(1, goalPct))}%` }}
+            style={{ left: `${Math.min(99.5, Math.max(1, goalPct))}%` }}
           />
           <div
-            key={animateKey ? `subbar-${animateKey}` : 'static'}
-            className={`bar-fill h-full rounded-full ${animateKey ? 'animate-bar-x' : ''}`}
+            className="bar-fill h-full rounded-full"
             style={{
               transform: `scaleX(${Math.max(0.02, Math.min(1, activeStats.pct / 100))})`,
               backgroundColor: badge.color,
@@ -170,9 +165,7 @@ export function SubjectCard({
           <span className="tnum font-semibold text-[var(--text-ink)]">
             {hasExactCounts
               ? `${simPresent}/${simTotal} Lectures`
-              : subject.total > 0
-                ? `${subject.present}/${subject.total} Lectures`
-                : `${formatPct(subject.portalPct)}%`}
+              : `${formatPct(subject.portalPct)}%`}
           </span>
           <span className="text-[var(--text-mute)] font-medium">{adviceText}</span>
         </div>

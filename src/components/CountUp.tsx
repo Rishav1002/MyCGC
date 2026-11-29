@@ -61,13 +61,20 @@ export function CountUp({
 
     let rafId = 0;
     const startTime = performance.now();
+    let lastPaintTime = startTime;
 
     const tick = (now: number) => {
       const elapsed = now - startTime;
       const t = Math.min(1, elapsed / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const current = startVal + (target - startVal) * eased;
-      setDisplay(current);
+
+      // Cap React state updates to ~30fps on 120Hz displays while always committing final frame
+      if (t >= 1 || now - lastPaintTime >= 32) {
+        lastPaintTime = now;
+        const eased = 1 - Math.pow(1 - t, 3);
+        const current = startVal + (target - startVal) * eased;
+        setDisplay(t >= 1 ? target : current);
+      }
+
       if (t < 1) {
         rafId = requestAnimationFrame(tick);
       } else {

@@ -281,7 +281,7 @@ export function SubjectBarChart({
                       y={pad.top}
                       width={barW}
                       height={plotH}
-                      rx={0}
+                      rx={3}
                       fill="var(--bg-inset)"
                     />
 
@@ -291,7 +291,7 @@ export function SubjectBarChart({
                       y={y}
                       width={barW}
                       height={barH}
-                      rx={0}
+                      rx={3}
                       fill={fill}
                       opacity={isSelected ? 1 : 0.9}
                       className={animateKey ? 'animate-bar-y' : undefined}
@@ -360,14 +360,13 @@ export function SubjectBarChart({
                       </span>
                     </div>
                   </div>
-                  <div className="relative h-2 w-full bg-[var(--bg-paper)] overflow-hidden">
+                  <div className="relative h-2 w-full rounded-full bg-[var(--bg-paper)] overflow-hidden">
                     <div
                       className="absolute top-0 bottom-0 w-0.5 bg-[var(--text-ink)] z-10"
-                      style={{ left: `${Math.min(99, Math.max(1, goalPct))}%` }}
+                      style={{ left: `${Math.min(99.5, Math.max(1, goalPct))}%` }}
                     />
                     <div
-                      key={animateKey ? `hbar-${d.shortCode}-${animateKey}` : d.shortCode}
-                      className={`bar-fill h-full ${animateKey ? 'animate-bar-x' : ''}`}
+                      className="bar-fill h-full rounded-full"
                       style={{
                         transform: `scaleX(${Math.max(0.02, Math.min(1, d.pct / 100))})`,
                         backgroundColor: fill,
@@ -576,7 +575,7 @@ export function TrendAreaChart({ points, goalPct, animateKey }: TrendAreaChartPr
 
         {areaPath && (
           <path
-            key={animateKey ? `area-${animateKey}` : 'area'}
+            key={`area-${range}-${animateKey ?? 'static'}`}
             d={areaPath}
             fill="var(--brand-spine)"
             fillOpacity="0.12"
@@ -585,7 +584,7 @@ export function TrendAreaChart({ points, goalPct, animateKey }: TrendAreaChartPr
         )}
 
         <path
-          key={animateKey ? `line-${animateKey}` : 'line'}
+          key={`line-${range}-${animateKey ?? 'static'}`}
           d={linePath}
           pathLength={1}
           strokeDasharray={animateKey ? 1 : undefined}
@@ -594,6 +593,7 @@ export function TrendAreaChart({ points, goalPct, animateKey }: TrendAreaChartPr
           stroke="var(--brand-spine)"
           strokeWidth="2.2"
           strokeLinecap="round"
+          strokeLinejoin="round"
         />
 
         {active && (
@@ -628,7 +628,7 @@ export function TrendAreaChart({ points, goalPct, animateKey }: TrendAreaChartPr
                   cy={c.y}
                   r={4.5}
                   fill="var(--brand-spine)"
-                  stroke="var(--bg-paper)"
+                  stroke="var(--bg-paper-solid)"
                   strokeWidth="2"
                 />
               )}

@@ -15,6 +15,7 @@ import {
   Monitor,
   Moon,
   RefreshCw,
+  Sparkles,
   Sun,
   UserRound,
   X,
@@ -45,6 +46,7 @@ import {
   saveSettings,
 } from '@/lib/storage';
 import { applyDocumentTheme } from '@/lib/theme';
+import { createDemoSnapshot } from '@/lib/demo-data';
 import { DashboardSkeleton } from '@/components/Skeletons';
 import { TodayView } from '@/components/TodayView';
 import type { NavPage, PortalSnapshot, SyncModuleStatus, UserSettings } from '@/types/portal';
@@ -280,6 +282,8 @@ export function PortalShell() {
 
   const autoSyncedOnMountRef = useRef(false);
   const syncInFlightRef = useRef(false);
+  const snapshotRef = useRef<PortalSnapshot | null>(null);
+  snapshotRef.current = snapshot;
   const notifRef = useRef<HTMLDivElement | null>(null);
   const notifTimerRef = useRef<number | null>(null);
   const swipeRef = useRef<{
@@ -318,6 +322,11 @@ export function PortalShell() {
       } = {},
     ) => {
       if (syncInFlightRef.current) return;
+      if ((options.existingSnap ?? snapshotRef.current)?.mode === 'demo') {
+        setSyncToast('Demo mode');
+        window.setTimeout(() => setSyncToast(null), 2000);
+        return;
+      }
       syncInFlightRef.current = true;
 
       const {
@@ -333,7 +342,7 @@ export function PortalShell() {
 
       try {
         const headers = await getPortalHeaders();
-        let baseSnap = existingSnap ?? snapshot;
+        let baseSnap = existingSnap ?? snapshotRef.current;
         let moduleStatus: Partial<SyncModuleStatus> | undefined;
 
         if (!onlyHistoryIfEmpty || !baseSnap) {
@@ -384,11 +393,15 @@ export function PortalShell() {
         let sessionDropped = false;
 
         const runChunks = async (datesToFetch: string[], trackProgress: boolean) => {
+          let dirtySinceFlush = false;
           for (let i = 0; i < datesToFetch.length; i += BATCH_CHUNK_SIZE) {
             const chunk = datesToFetch.slice(i, i + BATCH_CHUNK_SIZE);
             const result = await fetchBatchChunkWithRetry(chunk, headers);
 
             if ('status' in result) {
+              if (dirtySinceFlush) {
+                await saveCachedDateLogs(accumulated);
+              }
               sessionDropped = true;
               setSessionExpiredBanner(true);
               setSyncBannerError('Session expired. Sign in again to sync remaining lecture history.');
@@ -414,11 +427,20 @@ export function PortalShell() {
 
             if (Object.keys(result.logs).length > 0) {
               Object.assign(accumulated, result.logs);
-              await saveCachedDateLogs(accumulated);
-              setSnapshot((prev) =>
-                prev ? { ...prev, dateLogs: { ...accumulated } } : prev,
-              );
+              dirtySinceFlush = true;
+              const chunkIndex = Math.floor(i / BATCH_CHUNK_SIZE);
+              const isLastChunk = i + BATCH_CHUNK_SIZE >= datesToFetch.length;
+              if (chunkIndex % 4 === 3 || isLastChunk) {
+                dirtySinceFlush = false;
+                await saveCachedDateLogs(accumulated);
+                setSnapshot((prev) =>
+                  prev ? { ...prev, dateLogs: { ...accumulated } } : prev,
+                );
+              }
             }
+          }
+          if (dirtySinceFlush) {
+            await saveCachedDateLogs(accumulated);
           }
         };
 
@@ -467,11 +489,15 @@ export function PortalShell() {
         setBatchProgress(null);
       }
     },
-    [getPortalHeaders, router, settings.semesterStart, snapshot, triggerEntranceReplay],
+    [getPortalHeaders, router, settings.semesterStart, triggerEntranceReplay],
   );
+
+  const syncWholePortalRef = useRef(syncWholePortal);
+  syncWholePortalRef.current = syncWholePortal;
 
   const fetchSingleDateLog = useCallback(
     async (dateIso: string) => {
+      if (snapshot?.mode === 'demo') return;
       try {
         const headers = await getPortalHeaders();
         const res = await fetch('/api/portal/attendance-batch', {
@@ -504,11 +530,15 @@ export function PortalShell() {
         // Ignore single-date failure silently
       }
     },
-    [getPortalHeaders],
+    [getPortalHeaders, snapshot?.mode],
   );
 
   const handleDownloadDocument = useCallback(
     async (url: string, fallbackTitle: string) => {
+      if (snapshot?.mode === 'demo') {
+        setSyncBannerError('Demo preview — sign in with your CGC ID to download attachments.');
+        return;
+      }
       try {
         const headers = await getPortalHeaders();
         const res = await fetch('/api/portal/download', {
@@ -545,10 +575,24 @@ export function PortalShell() {
         setSyncBannerError('Unable to download file from CGC ERP.');
       }
     },
-    [getPortalHeaders],
+    [getPortalHeaders, snapshot?.mode],
   );
 
+  const exitDemoMode = useCallback(() => {
+    try {
+      sessionStorage.removeItem('cgc_demo_mode');
+    } catch {
+      // Ignore
+    }
+    setSnapshot(null);
+    router.replace('/login');
+  }, [router]);
+
   const handleLogout = useCallback(async () => {
+    if (snapshot?.mode === 'demo') {
+      exitDemoMode();
+      return;
+    }
     await fetch('/api/portal/logout', {
       method: 'POST',
       credentials: 'same-origin',
@@ -556,12 +600,37 @@ export function PortalShell() {
     await clearAllLocalData();
     setSnapshot(null);
     router.replace('/login');
-  }, [router]);
+  }, [exitDemoMode, router, snapshot?.mode]);
 
   useEffect(() => {
     let cancelled = false;
     async function hydrate() {
       const savedSettings = loadSettings();
+      let isDemo = false;
+      try {
+        const params = new URLSearchParams(window.location.search);
+        isDemo =
+          params.get('demo') === '1' ||
+          sessionStorage.getItem('cgc_demo_mode') === '1';
+      } catch {
+        isDemo = false;
+      }
+
+      if (isDemo) {
+        if (cancelled) return;
+        try {
+          sessionStorage.setItem('cgc_demo_mode', '1');
+        } catch {
+          // Ignore
+        }
+        setSettings(savedSettings);
+        const demoSnap = createDemoSnapshot(savedSettings.semesterStart);
+        setSnapshot(demoSnap);
+        setHydrated(true);
+        triggerEntranceReplay(activePageRef.current);
+        return;
+      }
+
       const [savedSnapshot, cachedLogs] = await Promise.all([
         loadCachedSnapshot(),
         loadCachedDateLogs(),
@@ -608,7 +677,7 @@ export function PortalShell() {
 
       if (savedSettings.autoRefreshOnOpen) {
         autoSyncedOnMountRef.current = true;
-        void syncWholePortal({
+        void syncWholePortalRef.current({
           forceRebuild: false,
           onlyHistoryIfEmpty: false,
           existingSnap: activeSnap,
@@ -616,7 +685,7 @@ export function PortalShell() {
         });
       } else if (missingDatesCount > 0) {
         autoSyncedOnMountRef.current = true;
-        void syncWholePortal({
+        void syncWholePortalRef.current({
           forceRebuild: false,
           onlyHistoryIfEmpty: true,
           existingSnap: activeSnap,
@@ -629,7 +698,7 @@ export function PortalShell() {
     return () => {
       cancelled = true;
     };
-  }, [router, syncWholePortal]);
+  }, [router]);
 
   useEffect(() => {
     document.title = `My CGC - ${PAGE_TITLES[activePage] ?? 'Today'}`;
@@ -768,6 +837,10 @@ export function PortalShell() {
   );
 
   const handleVerifyPortal = useCallback(async () => {
+    if (snapshot?.mode === 'demo') {
+      setVerifyMessage('Demo preview — sign in to verify a live ERP session.');
+      return;
+    }
     setVerifyingPortal(true);
     try {
       const headers = await getPortalHeaders();
@@ -799,7 +872,7 @@ export function PortalShell() {
     } finally {
       setVerifyingPortal(false);
     }
-  }, [getPortalHeaders, router]);
+  }, [getPortalHeaders, router, snapshot?.mode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1192,6 +1265,24 @@ export function PortalShell() {
           }
         }}
       >
+        {snapshot.mode === 'demo' && (
+          <div className="spine-card px-4 py-2.5 flex items-center justify-between gap-3 text-xs border border-[var(--brand-spine)]/35">
+            <div className="inline-flex items-center gap-2 min-w-0">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--brand-spine)]" />
+              <span className="font-semibold text-[var(--text-ink)] truncate">
+                Demo Preview · Sample student data
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={exitDemoMode}
+              className="shrink-0 rounded-full bg-[var(--brand-spine)] px-3 py-1 text-[11px] font-bold text-white hover:opacity-90"
+            >
+              Sign in
+            </button>
+          </div>
+        )}
+
         {syncBannerError && (
           <div
             className="spine-card px-4 py-3 text-xs font-medium flex flex-wrap items-center justify-between gap-2"

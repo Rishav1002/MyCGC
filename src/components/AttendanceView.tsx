@@ -371,11 +371,15 @@ export function AttendanceView({
                   `Above ${goalPct}% goal`
                 )
               ) : fullHistorySynced || simTotals.active ? (
-                <>
-                  Attend next{' '}
-                  <CountUp value={overallStats.mustAttend} replayKey={animateKey} />{' '}
-                  {overallStats.mustAttend === 1 ? 'lecture' : 'lectures'}
-                </>
+                goalPct >= 100 ? (
+                  `${Math.max(0, effectiveTotal - effectivePresent)} missed`
+                ) : (
+                  <>
+                    Attend next{' '}
+                    <CountUp value={overallStats.mustAttend} replayKey={animateKey} />{' '}
+                    {overallStats.mustAttend === 1 ? 'lecture' : 'lectures'}
+                  </>
+                )
               ) : (
                 `Below ${goalPct}% goal`
               )}

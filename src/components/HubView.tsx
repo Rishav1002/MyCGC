@@ -203,10 +203,12 @@ export function HubView({
   }, [snapshot.syncedAt]);
 
   const setGoalPct = (val: number) => {
-    const clamped = Math.min(99, Math.max(30, Math.round(val)));
+    const clamped = Math.min(100, Math.max(30, Math.round(val)));
     setCustomGoalInput(String(clamped));
     onUpdateSettings({ attendanceGoal: clamped });
   };
+
+  const goalRangePct = ((Math.min(100, Math.max(30, settings.attendanceGoal)) - 30) / 70) * 100;
 
   return (
     <div className="space-y-5">
@@ -861,9 +863,52 @@ export function HubView({
                 <div className="text-sm font-bold text-[var(--text-ink)]">
                   Attendance Target
                 </div>
-                <span className="rounded-full bg-[var(--brand-soft)] px-3 py-1 tnum text-sm font-extrabold text-[var(--brand-spine)]">
-                  {settings.attendanceGoal}%
-                </span>
+
+                {/* Compact Stepper + Direct Input Pill (never wraps on mobile) */}
+                <div
+                  data-no-tab-swipe
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] border border-[var(--border-subtle)] p-1 shrink-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setGoalPct(settings.attendanceGoal - 1)}
+                    disabled={settings.attendanceGoal <= 30}
+                    aria-label="Decrease target percentage"
+                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+
+                  <label className="inline-flex items-center justify-center rounded-full bg-[var(--brand-soft)] px-2.5 py-0.5 cursor-text">
+                    <input
+                      type="number"
+                      min={30}
+                      max={100}
+                      value={customGoalInput}
+                      onChange={(e) => {
+                        setCustomGoalInput(e.target.value);
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n) && n >= 30 && n <= 100) {
+                          onUpdateSettings({ attendanceGoal: Math.round(n) });
+                        }
+                      }}
+                      onBlur={() => setGoalPct(Number(customGoalInput) || settings.attendanceGoal)}
+                      aria-label="Custom goal percentage"
+                      className="w-8 bg-transparent text-xs tnum font-extrabold text-[var(--brand-spine)] focus:outline-none text-center"
+                    />
+                    <span className="text-xs font-extrabold text-[var(--brand-spine)]">%</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => setGoalPct(settings.attendanceGoal + 1)}
+                    disabled={settings.attendanceGoal >= 100}
+                    aria-label="Increase target percentage"
+                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               {/* 4 Presets */}
@@ -873,7 +918,7 @@ export function HubView({
                     key={preset}
                     type="button"
                     onClick={() => setGoalPct(preset)}
-                    className={`min-h-[40px] rounded-full text-xs font-bold tnum border transition-colors ${
+                    className={`min-h-[38px] rounded-full text-xs font-bold tnum border transition-colors ${
                       settings.attendanceGoal === preset
                         ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)]'
                         : 'bg-[var(--bg-paper)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
@@ -884,56 +929,25 @@ export function HubView({
                 ))}
               </div>
 
-              {/* Custom Tactile Dialer (Stepper + Slider + Direct Input) */}
+              {/* Full-Width Responsive Range Slider (30% - 100%) */}
               <div
                 data-no-tab-swipe
-                className="flex flex-wrap sm:flex-nowrap items-center gap-3 rounded-[18px] bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-3.5 py-2.5"
+                className="rounded-[18px] bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-4 pt-3.5 pb-2.5 space-y-2"
               >
-                <button
-                  type="button"
-                  onClick={() => setGoalPct(settings.attendanceGoal - 1)}
-                  aria-label="Decrease target percentage"
-                  className="spine-control h-8 w-8 !rounded-full flex items-center justify-center text-[var(--text-ink)] shrink-0"
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </button>
-
                 <input
                   type="range"
                   min={30}
-                  max={99}
+                  max={100}
                   value={settings.attendanceGoal}
                   onChange={(e) => setGoalPct(Number(e.target.value))}
                   aria-label="Slide attendance target"
-                  className="flex-1 min-w-[120px] accent-[#F08A38] cursor-pointer"
+                  style={{ ['--range-pct' as string]: `${goalRangePct}%` }}
+                  className="goal-range"
                 />
-
-                <button
-                  type="button"
-                  onClick={() => setGoalPct(settings.attendanceGoal + 1)}
-                  aria-label="Increase target percentage"
-                  className="spine-control h-8 w-8 !rounded-full flex items-center justify-center text-[var(--text-ink)] shrink-0"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-
-                <div className="flex items-center gap-0.5 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2.5 py-1 shrink-0">
-                  <input
-                    type="number"
-                    min={30}
-                    max={99}
-                    value={customGoalInput}
-                    onChange={(e) => {
-                      setCustomGoalInput(e.target.value);
-                      const n = Number(e.target.value);
-                      if (Number.isFinite(n) && n >= 30 && n <= 99) {
-                        onUpdateSettings({ attendanceGoal: Math.round(n) });
-                      }
-                    }}
-                    aria-label="Custom goal percentage"
-                    className="w-8 bg-transparent text-xs tnum font-bold text-[var(--text-ink)] focus:outline-none text-center"
-                  />
-                  <span className="text-xs font-semibold text-[var(--text-mute)]">%</span>
+                <div className="flex items-center justify-between text-[10px] font-semibold tnum text-[var(--text-mute)]">
+                  <span>30%</span>
+                  <span>75%</span>
+                  <span>100%</span>
                 </div>
               </div>
             </div>

@@ -191,7 +191,7 @@ export interface AcademicHubData {
 }
 
 export interface PortalSnapshot {
-  mode: 'live';
+  mode: 'live' | 'demo';
   syncedAt: string;
   identity: StudentIdentity;
   mentor: MentorInfo;
