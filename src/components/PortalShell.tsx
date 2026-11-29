@@ -37,6 +37,7 @@ import {
   DEFAULT_SETTINGS,
   loadCachedDateLogs,
   loadCachedSnapshot,
+  loadSealedSessionToken,
   loadSettings,
   saveCachedDateLogs,
   saveCachedSnapshot,
@@ -153,6 +154,7 @@ export function PortalShell() {
   const [syncStage, setSyncStage] = useState<string | null>(null);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [syncBannerError, setSyncBannerError] = useState<string | null>(null);
+  const [sessionExpiredBanner, setSessionExpiredBanner] = useState(false);
   const [verifyingPortal, setVerifyingPortal] = useState(false);
   const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<{
@@ -161,6 +163,7 @@ export function PortalShell() {
   } | null>(null);
 
   const autoSyncedOnMountRef = useRef(false);
+  const syncInFlightRef = useRef(false);
   const notifRef = useRef<HTMLDivElement | null>(null);
   const notifTimerRef = useRef<number | null>(null);
   const swipeRef = useRef<{
@@ -181,6 +184,14 @@ export function PortalShell() {
   const activePageRef = useRef<NavPage>('today');
   activePageRef.current = activePage;
 
+  const getPortalHeaders = useCallback(async () => {
+    const token = await loadSealedSessionToken();
+    return {
+      'Content-Type': 'application/json',
+      ...(token ? { 'x-portal-session': token } : {}),
+    };
+  }, []);
+
   const syncWholePortal = useCallback(
     async (
       options: {
@@ -190,6 +201,9 @@ export function PortalShell() {
         semesterStart?: string;
       } = {},
     ) => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+
       const {
         forceRebuild = true,
         onlyHistoryIfEmpty = false,
@@ -198,9 +212,11 @@ export function PortalShell() {
       } = options;
 
       setSyncBannerError(null);
+      setSessionExpiredBanner(false);
       setSyncToast(null);
 
       try {
+        const headers = await getPortalHeaders();
         let baseSnap = existingSnap ?? snapshot;
 
         if (!onlyHistoryIfEmpty || !baseSnap) {
@@ -209,11 +225,17 @@ export function PortalShell() {
 
           const res = await fetch('/api/portal/sync', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            headers,
             body: JSON.stringify({}),
           });
           if (res.status === 401) {
-            router.push('/login');
+            if (!baseSnap) {
+              router.push('/login');
+            } else {
+              setSessionExpiredBanner(true);
+              setSyncBannerError('Session expired. Sign in again to refresh live data.');
+            }
             return;
           }
           const data = (await res.json()) as {
@@ -224,6 +246,8 @@ export function PortalShell() {
             throw new Error(data.error || 'Portal sync failed.');
           }
           baseSnap = data.snapshot;
+          setSnapshot(baseSnap);
+          await saveCachedSnapshot(baseSnap);
         }
 
         const allDates = buildDateRangeIso(semesterStart, toLocalIsoDate());
@@ -231,9 +255,10 @@ export function PortalShell() {
           ? baseSnap.dateLogs
           : { ...(await loadCachedDateLogs()), ...baseSnap.dateLogs };
 
-        const targetDates = forceRebuild
-          ? allDates
-          : allDates.filter((d) => !(d in existingLogs));
+        // Sync newest dates first so recent attendance appears immediately even if interrupted on iOS
+        const targetDates = (
+          forceRebuild ? allDates : allDates.filter((d) => !(d in existingLogs))
+        ).reverse();
 
         const accumulated: PortalSnapshot['dateLogs'] = forceRebuild
           ? { ...baseSnap.dateLogs }
@@ -243,16 +268,20 @@ export function PortalShell() {
           setSyncStage('Syncing lecture history…');
           setBatchProgress({ done: 0, total: targetDates.length });
 
-          for (let i = 0; i < targetDates.length; i += 10) {
-            const chunk = targetDates.slice(i, i + 10);
+          for (let i = 0; i < targetDates.length; i += 8) {
+            const chunk = targetDates.slice(i, i + 8);
             const batchRes = await fetch('/api/portal/attendance-batch', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              headers,
               body: JSON.stringify({ dates: chunk }),
-            });
+            }).catch(() => null);
+
+            if (!batchRes) break;
             if (batchRes.status === 401) {
-              router.push('/login');
-              return;
+              setSessionExpiredBanner(true);
+              setSyncBannerError('Session expired. Sign in again to sync remaining lecture history.');
+              break;
             }
             if (!batchRes.ok) break;
             const payload = (await batchRes.json()) as {
@@ -260,6 +289,10 @@ export function PortalShell() {
             };
             if (payload.logs) {
               Object.assign(accumulated, payload.logs);
+              await saveCachedDateLogs(accumulated);
+              setSnapshot((prev) =>
+                prev ? { ...prev, dateLogs: { ...accumulated } } : prev,
+              );
             }
             setBatchProgress({
               done: Math.min(targetDates.length, i + chunk.length),
@@ -285,23 +318,27 @@ export function PortalShell() {
             : 'Sync failed. Open More and retry.',
         );
       } finally {
+        syncInFlightRef.current = false;
         setSyncStage(null);
         setBatchProgress(null);
       }
     },
-    [router, settings.semesterStart, snapshot, triggerEntranceReplay],
+    [getPortalHeaders, router, settings.semesterStart, snapshot, triggerEntranceReplay],
   );
 
   const fetchSingleDateLog = useCallback(
     async (dateIso: string) => {
       try {
+        const headers = await getPortalHeaders();
         const res = await fetch('/api/portal/attendance-batch', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          headers,
           body: JSON.stringify({ dates: [dateIso] }),
         });
         if (res.status === 401) {
-          router.push('/login');
+          setSessionExpiredBanner(true);
+          setSyncBannerError('Session expired. Sign in again to fetch this date.');
           return;
         }
         if (!res.ok) return;
@@ -322,19 +359,22 @@ export function PortalShell() {
         // Ignore single-date failure silently
       }
     },
-    [router, snapshot?.dateLogs],
+    [getPortalHeaders, snapshot?.dateLogs],
   );
 
   const handleDownloadDocument = useCallback(
     async (url: string, fallbackTitle: string) => {
       try {
+        const headers = await getPortalHeaders();
         const res = await fetch('/api/portal/download', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          headers,
           body: JSON.stringify({ url }),
         });
         if (res.status === 401) {
-          router.push('/login');
+          setSessionExpiredBanner(true);
+          setSyncBannerError('Session expired. Sign in again to download attachments.');
           return;
         }
         if (!res.ok) {
@@ -360,11 +400,14 @@ export function PortalShell() {
         setSyncBannerError('Unable to download file from CGC ERP.');
       }
     },
-    [router],
+    [getPortalHeaders],
   );
 
   const handleLogout = useCallback(async () => {
-    await fetch('/api/portal/logout', { method: 'POST' }).catch(() => null);
+    await fetch('/api/portal/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    }).catch(() => null);
     await clearAllLocalData();
     setSnapshot(null);
     router.replace('/login');
@@ -410,8 +453,12 @@ export function PortalShell() {
 
       if (autoSyncedOnMountRef.current) return;
 
-      const activeDays = Object.keys(activeSnap.dateLogs).filter(
-        (d) => (activeSnap.dateLogs[d]?.length ?? 0) > 0,
+      const allSemesterDates = buildDateRangeIso(
+        savedSettings.semesterStart,
+        toLocalIsoDate(),
+      );
+      const missingDatesCount = allSemesterDates.filter(
+        (d) => !(d in activeSnap.dateLogs),
       ).length;
 
       if (savedSettings.autoRefreshOnOpen) {
@@ -422,7 +469,7 @@ export function PortalShell() {
           existingSnap: activeSnap,
           semesterStart: savedSettings.semesterStart,
         });
-      } else if (activeDays <= 5) {
+      } else if (missingDatesCount > 5) {
         autoSyncedOnMountRef.current = true;
         void syncWholePortal({
           forceRebuild: false,
@@ -582,9 +629,11 @@ export function PortalShell() {
   const handleVerifyPortal = useCallback(async () => {
     setVerifyingPortal(true);
     try {
+      const headers = await getPortalHeaders();
       const res = await fetch('/api/portal/verify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers,
         body: JSON.stringify({}),
       });
       if (res.status === 401) {
@@ -609,7 +658,7 @@ export function PortalShell() {
     } finally {
       setVerifyingPortal(false);
     }
-  }, [router]);
+  }, [getPortalHeaders, router]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -748,8 +797,8 @@ export function PortalShell() {
         <div className="tab-pattern-overlay" />
       </div>
 
-      {/* Airy Light Frosted Liquid-Glass Top Bar */}
-      <header className="glass-topbar sticky top-0 z-40">
+      {/* Airy Light Frosted Liquid-Glass Top Bar (Safe-area aware for iOS Dynamic Island / Notch) */}
+      <header className="glass-topbar sticky top-0 z-40 pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -948,7 +997,7 @@ export function PortalShell() {
 
       {/* Main Scrollable Content (Swipeable Across Mobile Tabs) */}
       <main
-        className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pt-5 pb-28 space-y-5"
+        className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pt-5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] space-y-5"
         onTouchStart={(e) => {
           if (e.touches.length !== 1) return;
           const target = e.target as HTMLElement | null;
@@ -988,21 +1037,35 @@ export function PortalShell() {
       >
         {syncBannerError && (
           <div
-            className="spine-card px-4 py-3 text-xs font-medium flex items-center justify-between gap-2"
+            className="spine-card px-4 py-3 text-xs font-medium flex flex-wrap items-center justify-between gap-2"
             style={{
               color: 'var(--status-risk)',
               backgroundColor: 'var(--status-risk-bg)',
               borderColor: 'var(--status-risk)',
             }}
           >
-            <span>{syncBannerError}</span>
-            <button
-              type="button"
-              onClick={() => setSyncBannerError(null)}
-              className="font-semibold underline shrink-0"
-            >
-              Dismiss
-            </button>
+            <span className="min-w-0 flex-1">{syncBannerError}</span>
+            <div className="flex items-center gap-3 shrink-0">
+              {sessionExpiredBanner && (
+                <button
+                  type="button"
+                  onClick={() => router.push('/login')}
+                  className="font-bold underline"
+                >
+                  Sign in
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncBannerError(null);
+                  setSessionExpiredBanner(false);
+                }}
+                className="font-semibold underline"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -1122,6 +1185,7 @@ export function PortalShell() {
         <div
           ref={dockRef}
           data-no-tab-swipe
+          style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
           className="pointer-events-auto glass-dock px-2 py-1.5 flex items-center gap-1 max-w-full touch-none select-none"
           onPointerDown={(e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return;

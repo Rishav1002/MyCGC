@@ -17,10 +17,12 @@ import { MyCgcLogo } from '@/components/Logo';
 import {
   loadCachedSnapshot,
   loadRememberedStudentId,
+  loadSealedSessionToken,
   loadSettings,
   saveCachedDateLogs,
   saveCachedSnapshot,
   saveRememberedStudentId,
+  saveSealedSessionToken,
   saveSettings,
 } from '@/lib/storage';
 import type { PortalSnapshot, ThemeMode } from '@/types/portal';
@@ -53,11 +55,13 @@ export default function ErpLoginPage() {
     const s = loadSettings();
     setTheme(s.theme);
 
-    void loadCachedSnapshot().then((snap) => {
-      if (snap?.mode === 'live' && s.autoRefreshOnOpen) {
-        router.replace('/');
-      }
-    });
+    void Promise.all([loadCachedSnapshot(), loadSealedSessionToken()]).then(
+      ([snap, token]) => {
+        if (snap?.mode === 'live' && s.autoRefreshOnOpen && token) {
+          router.replace('/');
+        }
+      },
+    );
   }, [router]);
 
   useEffect(() => {
@@ -92,11 +96,13 @@ export default function ErpLoginPage() {
     try {
       const res = await fetch('/api/portal/sync', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: id, password, remember }),
       });
       const data = (await res.json()) as {
         snapshot?: PortalSnapshot;
+        sessionToken?: string;
         error?: string;
       };
       if (!res.ok || !data.snapshot) {
@@ -104,7 +110,7 @@ export default function ErpLoginPage() {
       }
 
       saveRememberedStudentId(remember ? id : null);
-
+      await saveSealedSessionToken(data.sessionToken ?? null, remember);
       await saveCachedDateLogs(data.snapshot.dateLogs);
       await saveCachedSnapshot(data.snapshot);
       try {
@@ -123,7 +129,7 @@ export default function ErpLoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between px-4 py-6 sm:px-6 bg-[var(--bg-ground)]">
+    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-[var(--bg-ground)]">
       <div className="mx-auto w-full max-w-md flex items-center justify-between gap-3">
         <div className="inline-flex items-center gap-2.5">
           <MyCgcLogo size={32} />

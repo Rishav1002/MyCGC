@@ -4,6 +4,7 @@ import {
   attachSessionCookie,
   NO_STORE_HEADERS,
   resolvePortalCredentials,
+  sealCredentials,
 } from '@/lib/erp/session';
 import {
   parseAcademicHome,
@@ -59,7 +60,8 @@ export async function POST(req: Request) {
 
     const dash = parseDashboard(dashRes.text);
 
-    // Fetch core modules in parallel inside the authenticated cookie jar
+    // Fetch core modules in parallel inside the authenticated cookie jar.
+    // Secondary modules fail gracefully so transient ERP hiccups do not block sign-in.
     const [
       spiRes,
       attRes,
@@ -79,26 +81,26 @@ export async function POST(req: Request) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Requested-With': 'XMLHttpRequest', Referer: `${BASE}/Dashboard.aspx` },
         body: '{}',
-      }),
+      }).catch(() => null),
       fetchWithJar(jar, `${BASE}/Attendance.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
       fetchWithJar(jar, `${BASE}/Attendance.aspx/ChartData`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Requested-With': 'XMLHttpRequest', Referer: `${BASE}/Attendance.aspx` },
-      }),
-      fetchWithJar(jar, `${BASE}/StudentMasterTimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/TimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/StudentMasterInfo.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/StudentResult.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/ExamHallTicket.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/Notices.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/Holidays.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/AcademicDash/StudentUI/StudentHome.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
+      }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/StudentMasterTimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/TimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/StudentMasterInfo.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/StudentResult.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/ExamHallTicket.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/Notices.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/Holidays.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      fetchWithJar(jar, `${BASE}/AcademicDash/StudentUI/StudentHome.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
       fetchWithJar(jar, `${BASE}/Econtent.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
     ]);
 
     // Paid Fees requires postback from PrintFeesReceipt.aspx __VIEWSTATE
-    const feeInputs = extractHiddenInputs(feesPendingRes.text);
+    const feeInputs = feesPendingRes ? extractHiddenInputs(feesPendingRes.text) : {};
     const feeForm = new URLSearchParams();
     feeForm.set('__EVENTTARGET', 'ctl00$ContentPlaceHolder1$rbFees$1');
     feeForm.set('__EVENTARGUMENT', '');
@@ -108,11 +110,13 @@ export async function POST(req: Request) {
     feeForm.set('__EVENTVALIDATION', feeInputs['__EVENTVALIDATION'] || '');
     feeForm.set('ctl00$ContentPlaceHolder1$rbFees', 'R');
 
-    const feesPaidPromise = fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: `${BASE}/PrintFeesReceipt.aspx` },
-      body: feeForm.toString(),
-    });
+    const feesPaidPromise = feesPendingRes
+      ? fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: `${BASE}/PrintFeesReceipt.aspx` },
+          body: feeForm.toString(),
+        }).catch(() => null)
+      : Promise.resolve(null);
 
     // Fetch student photo as data URI if not embedded inline
     let photoDataUrl = dash.profileBase64Img;
@@ -140,32 +144,51 @@ export async function POST(req: Request) {
 
     const todayIso = toLocalIsoDate(new Date());
     const attParsed = parseAttendancePage(attRes.text, todayIso);
-    const chartData = parseChartData(chartRes.text);
-    const weeklyRoutine = parseWeeklyTimeTable(weekTtRes.text);
+    const chartData = chartRes ? parseChartData(chartRes.text) : { subjects: [], lab: [], theory: [], workshop: [] };
+    const weeklyRoutine = weekTtRes ? parseWeeklyTimeTable(weekTtRes.text) : [];
     const now = new Date();
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const dailyRoutine = parseDailyTimeTable(dailyTtRes.text, now.getDay(), dayNames[now.getDay()]);
-    const profileParsed = parseProfile(profileRes.text);
-    const pendingFees = parseFeesPending(feesPendingRes.text);
-    const paidFees = parseFeesPaid(feesPaidRes.text);
-    const results = parseResults(resultsRes.text);
-    const examsRaw = parseExamDatesheet(examRes.text);
-    const academic = parseAcademicHome(academicRes.text);
+    const dailyRoutine = dailyTtRes ? parseDailyTimeTable(dailyTtRes.text, now.getDay(), dayNames[now.getDay()]) : [];
+    const profileParsed = profileRes
+      ? parseProfile(profileRes.text)
+      : {
+          profile: { academic: {}, personal: {}, contact: {} },
+          studentId: username,
+          rollNo: '',
+          enrollmentNo: '',
+          fullName: dash.userName || username,
+          program: '',
+          semester: '',
+          academicYear: '',
+        };
+    const pendingFees = feesPendingRes ? parseFeesPending(feesPendingRes.text) : [];
+    const paidFees = feesPaidRes ? parseFeesPaid(feesPaidRes.text) : [];
+    const results = resultsRes ? parseResults(resultsRes.text) : [];
+    const examsRaw = examRes ? parseExamDatesheet(examRes.text) : [];
+    const academic = academicRes
+      ? parseAcademicHome(academicRes.text)
+      : { totalAssignments: 0, submittedAssignments: 0, subjects: [], recentContent: [], assignments: [], syllabi: [] };
     const econtentNotes = econtentRes ? parseEcontentPage(econtentRes.text) : [];
 
-    // Fetch per-subject details (Notes/PPT/PDF/DOC, Assignments with dates, Unit Syllabus) in parallel
-    const subjectDetailResults = await Promise.all(
-      academic.subjects
-        .filter((s) => s.detailUrl && s.detailUrl !== '#')
-        .slice(0, 16)
-        .map((sub) =>
-          fetchWithJar(jar, sub.detailUrl, {
-            headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
-          })
-            .then((r) => parseSubjectDetailsPage(r.text, sub.shortCode))
-            .catch(() => null),
-        ),
-    );
+    // Fetch per-subject details with a soft 6.5s time budget so Vercel never times out on slow ERP calls
+    const detailTargets = academic.subjects
+      .filter((s) => s.detailUrl && s.detailUrl !== '#')
+      .slice(0, 12);
+
+    const subjectDetailResults = detailTargets.length
+      ? await Promise.race([
+          Promise.all(
+            detailTargets.map((sub) =>
+              fetchWithJar(jar, sub.detailUrl, {
+                headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
+              })
+                .then((r) => parseSubjectDetailsPage(r.text, sub.shortCode))
+                .catch(() => null),
+            ),
+          ),
+          new Promise<null[]>((resolve) => setTimeout(() => resolve([]), 6500)),
+        ])
+      : [];
 
     const allNotes: EContentItem[] = [...dash.recentContent, ...econtentNotes];
     const allAssignments: AssignmentItem[] = [];
@@ -221,7 +244,7 @@ export async function POST(req: Request) {
       dateLogs[attParsed.yestIso] = attParsed.yesterdayLectures;
     }
 
-    const cgpaParsed = parseSpiCpi(spiRes.text);
+    const cgpaParsed = spiRes ? parseSpiCpi(spiRes.text) : 'N/A';
     const snapshot: PortalSnapshot = {
       mode: 'live',
       syncedAt: new Date().toISOString(),
@@ -253,12 +276,16 @@ export async function POST(req: Request) {
       results,
       fees: [...pendingFees, ...paidFees],
       events: dash.events,
-      notices: parseNotices(noticesRes.text),
-      holidays: parseHolidays(holidaysRes.text),
+      notices: noticesRes ? parseNotices(noticesRes.text) : [],
+      holidays: holidaysRes ? parseHolidays(holidaysRes.text) : [],
       academic,
     };
 
-    const res = NextResponse.json({ snapshot }, { headers: NO_STORE_HEADERS });
+    const sessionToken = explicitLogin ? sealCredentials(creds) : undefined;
+    const res = NextResponse.json(
+      { snapshot, ...(sessionToken ? { sessionToken } : {}) },
+      { headers: NO_STORE_HEADERS },
+    );
     if (explicitLogin) {
       attachSessionCookie(res, creds, rememberSession, req);
     }

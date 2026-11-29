@@ -88,7 +88,7 @@ export async function fetchWithJar(
     if (cookieHeader) headers.set('Cookie', cookieHeader);
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 14000);
+    const timer = setTimeout(() => controller.abort(), 11000);
 
     let res: Response;
     try {
@@ -98,6 +98,11 @@ export async function fetchWithJar(
         redirect: 'manual',
         signal: controller.signal,
       });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new ErpError('CGC ERP server took too long to respond. Please retry.', 504);
+      }
+      throw new ErpError('Unable to reach CGC ERP right now. Please retry.', 502);
     } finally {
       clearTimeout(timer);
     }

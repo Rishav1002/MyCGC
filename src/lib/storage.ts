@@ -5,6 +5,7 @@ const SNAPSHOT_KEY = 'cgc_pulse_snapshot_v2';
 const DATELOGS_KEY = 'cgc_pulse_datelogs_v2';
 const SETTINGS_KEY = 'cgc_pulse_settings_v1';
 const LAST_STUDENT_KEY = 'cgc_mate_student_hint_v1';
+const SEALED_SESSION_KEY = 'cgc_mate_sealed_session_v1';
 const LEGACY_CREDS_KEY = 'cgc_pulse_creds_v1';
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -105,10 +106,57 @@ export function saveRememberedStudentId(studentId: string | null): void {
   }
 }
 
+/**
+ * Stores only the server-sealed AES-256-GCM opaque session token (never plaintext passwords)
+ * so iOS standalone Home Screen PWAs survive app restarts even if iOS evicts fetch cookies.
+ */
+export async function loadSealedSessionToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  purgeLegacyCredentials();
+  try {
+    const fromLs = localStorage.getItem(SEALED_SESSION_KEY);
+    if (fromLs) return fromLs;
+    const fromSs = sessionStorage.getItem(SEALED_SESSION_KEY);
+    if (fromSs) return fromSs;
+    const fromIdb = await get<string>(SEALED_SESSION_KEY);
+    return fromIdb || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSealedSessionToken(
+  token: string | null,
+  remember = true,
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  purgeLegacyCredentials();
+  try {
+    if (!token) {
+      localStorage.removeItem(SEALED_SESSION_KEY);
+      sessionStorage.removeItem(SEALED_SESSION_KEY);
+      await del(SEALED_SESSION_KEY);
+      return;
+    }
+    if (remember) {
+      localStorage.setItem(SEALED_SESSION_KEY, token);
+      sessionStorage.removeItem(SEALED_SESSION_KEY);
+      await set(SEALED_SESSION_KEY, token);
+    } else {
+      sessionStorage.setItem(SEALED_SESSION_KEY, token);
+      localStorage.removeItem(SEALED_SESSION_KEY);
+      await del(SEALED_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export async function clearAllLocalData(): Promise<void> {
   try {
     await del(SNAPSHOT_KEY);
     await del(DATELOGS_KEY);
+    await del(SEALED_SESSION_KEY);
   } catch {
     // Ignore
   }
@@ -116,6 +164,8 @@ export async function clearAllLocalData(): Promise<void> {
     purgeLegacyCredentials();
     try {
       localStorage.removeItem(LAST_STUDENT_KEY);
+      localStorage.removeItem(SEALED_SESSION_KEY);
+      sessionStorage.removeItem(SEALED_SESSION_KEY);
     } catch {
       // Ignore
     }

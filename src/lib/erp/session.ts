@@ -121,10 +121,18 @@ function parseCookieHeader(header: string | null): Record<string, string> {
 }
 
 export function readSessionFromRequest(req: Request): PortalCredentials | null {
+  const headerToken = req.headers.get('x-portal-session')?.trim();
   const cookies = parseCookieHeader(req.headers.get('cookie'));
-  const token = cookies[SESSION_COOKIE_NAME];
-  if (!token) return null;
-  return unsealCredentials(token);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+
+  if (cookieToken) {
+    const creds = unsealCredentials(cookieToken);
+    if (creds) return creds;
+  }
+  if (headerToken) {
+    return unsealCredentials(headerToken);
+  }
+  return null;
 }
 
 /**

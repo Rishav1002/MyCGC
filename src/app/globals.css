@@ -118,12 +118,13 @@ html.dark {
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 body {
   background-color: var(--bg-ground);
   color: var(--text-ink);
-  overflow-x: hidden;
+  overflow-x: clip;
   overscroll-behavior-y: contain;
   min-height: 100dvh;
 }

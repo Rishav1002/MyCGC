@@ -493,9 +493,8 @@ export function AttendanceView({
               type="date"
               value={activeDate}
               onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-              tabIndex={-1}
-              aria-hidden="true"
-              className="absolute right-0 top-full h-0 w-0 opacity-0 pointer-events-none"
+              aria-label="Pick lecture log date"
+              className="absolute inset-0 h-full w-full opacity-0 cursor-pointer z-10"
             />
           </div>
         </div>
