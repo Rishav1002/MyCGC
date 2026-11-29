@@ -1,0 +1,575 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: var(--font-instrument), system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-bricolage), system-ui, sans-serif;
+  --color-ground: var(--bg-ground);
+  --color-paper: var(--bg-paper);
+  --color-inset: var(--bg-inset);
+  --color-ink: var(--text-ink);
+  --color-muted: var(--text-mute);
+  --color-rule: var(--border-rule);
+  --color-brand: var(--brand-spine);
+  --radius-card: 26px;
+  --radius-inset: 18px;
+  --radius-control: 18px;
+  --radius-chip: 9999px;
+}
+
+/* ============================================================
+   My CGC — Airy Light & Liquid Glass Design System
+   Ember (#F08A38) primary accent · Translucent blur materials
+   ============================================================ */
+
+:root {
+  color-scheme: light;
+  --bg-ground: #EDF1F8;
+  --bg-paper: rgba(255, 255, 255, 0.86);
+  --bg-paper-solid: #FFFFFF;
+  --bg-inset: #E7EDF6;
+  --bg-inset-hover: #DCE5F2;
+  --text-ink: #0E1120;
+  --text-secondary: #33394D;
+  --text-mute: #5B6275;
+  --border-rule: rgba(15, 23, 42, 0.1);
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 12px rgba(15, 23, 42, 0.045);
+  --glass-inset-shadow: none;
+
+  --topbar-bg: rgba(255, 255, 255, 0.8);
+  --topbar-border: rgba(15, 23, 42, 0.08);
+  --topbar-shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
+
+  --pattern-ink: rgba(14, 17, 32, 0.045);
+
+  --brand-spine: #F08A38;
+  --brand-deep: #E67E22;
+  --brand-ink: #FFFFFF;
+  --brand-soft: rgba(240, 138, 56, 0.14);
+
+  --live-blue: #2D46C9;
+
+  --status-safe: #0B6A44;
+  --status-safe-bg: rgba(11, 106, 68, 0.11);
+  --status-warn: #9A5B00;
+  --status-warn-bg: rgba(154, 91, 0, 0.12);
+  --status-risk: #B3261E;
+  --status-risk-bg: rgba(179, 38, 30, 0.11);
+
+  --overlay-scrim: rgba(14, 17, 32, 0.36);
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html.dark {
+  color-scheme: dark;
+  --bg-ground: #0B0E16;
+  --bg-paper: rgba(24, 29, 42, 0.58);
+  --bg-paper-solid: #161B26;
+  --bg-inset: rgba(255, 255, 255, 0.055);
+  --bg-inset-hover: rgba(255, 255, 255, 0.1);
+  --text-ink: #F2F4F8;
+  --text-secondary: #CBD1DF;
+  --text-mute: #9AA3B8;
+  --border-rule: rgba(255, 255, 255, 0.13);
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 14px 34px -10px rgba(0, 0, 0, 0.52);
+  --glass-inset-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 4px 12px -4px rgba(0, 0, 0, 0.35);
+
+  --topbar-bg: rgba(16, 20, 30, 0.66);
+  --topbar-border: rgba(255, 255, 255, 0.12);
+  --topbar-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 28px -10px rgba(0, 0, 0, 0.45);
+
+  --pattern-ink: rgba(255, 255, 255, 0.042);
+
+  --brand-spine: #F08A38;
+  --brand-deep: #E67E22;
+  --brand-ink: #FFFFFF;
+  --brand-soft: rgba(240, 138, 56, 0.18);
+
+  --live-blue: #2D46C9;
+
+  --status-safe: #4ADE80;
+  --status-safe-bg: rgba(74, 222, 128, 0.14);
+  --status-warn: #FBBF24;
+  --status-warn-bg: rgba(251, 191, 36, 0.15);
+  --status-risk: #F87171;
+  --status-risk-bg: rgba(248, 113, 113, 0.15);
+
+  --overlay-scrim: rgba(7, 9, 15, 0.68);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-ground);
+  color: var(--text-ink);
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  min-height: 100dvh;
+}
+
+/* Smooth GPU view transitions on Light/Dark theme switch */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
+  animation-timing-function: ease;
+}
+
+html.theme-switching body,
+html.theme-switching .spine-card,
+html.theme-switching .glass-topbar {
+  transition:
+    background-color 220ms ease,
+    border-color 220ms ease,
+    color 220ms ease;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand-spine);
+  outline-offset: 2px;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Liquid-Glass Card & Inset Surfaces (26px card, 18px inset)
+   Keep backdrop-filter off nested insets/controls so stacked card grids scroll at 60fps. */
+.spine-card {
+  background: var(--bg-paper);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid var(--border-rule);
+  border-radius: 26px;
+  box-shadow: var(--glass-shadow);
+  contain: layout style;
+}
+
+.spine-inset {
+  background: var(--bg-inset);
+  border-radius: 18px;
+  box-shadow: var(--glass-inset-shadow);
+}
+
+.spine-control {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  transition:
+    background-color 160ms var(--ease-ui),
+    border-color 160ms var(--ease-ui),
+    transform 160ms var(--ease-ui);
+}
+
+.spine-control:hover {
+  background: var(--bg-inset-hover);
+  border-color: var(--border-strong);
+}
+
+.spine-chip {
+  border-radius: 9999px;
+}
+
+/* Airy Light Frosted Top Bar */
+.glass-topbar {
+  background: var(--topbar-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid var(--topbar-border);
+  box-shadow: var(--topbar-shadow);
+}
+
+/* Smoked Liquid-Glass Dark Hero / Sync Cards */
+.glass-dark-card {
+  background: rgba(16, 20, 30, 0.92);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 2px 14px rgba(10, 14, 24, 0.14);
+  border-radius: 26px;
+}
+
+/* Floating Smoked Liquid-Glass Capsule Dock */
+.glass-dock {
+  background: rgba(16, 18, 22, 0.76);
+  backdrop-filter: blur(26px) saturate(200%);
+  -webkit-backdrop-filter: blur(26px) saturate(200%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 18px 42px -12px rgba(0, 0, 0, 0.48);
+  border-radius: 9999px;
+}
+
+/* High-Frost Liquid-Glass Popover (Readable Over Cards) */
+.glass-popover {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(28px) saturate(200%);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  border: 1px solid rgba(17, 23, 42, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 24px 52px -12px rgba(14, 17, 32, 0.24);
+  border-radius: 26px;
+}
+
+html.dark .glass-popover {
+  background: rgba(18, 22, 34, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 24px 54px -12px rgba(0, 0, 0, 0.65);
+}
+
+/* Expanding 5-Tab Pill Grid Track + Touch-Slide Preview */
+.dock-pill {
+  transition:
+    background-color 240ms var(--ease-ui),
+    color 200ms var(--ease-ui),
+    padding 240ms var(--ease-ui),
+    transform 180ms var(--ease-pop),
+    box-shadow 240ms var(--ease-ui);
+}
+
+.dock-pill-grid {
+  display: inline-grid;
+  align-items: center;
+  grid-template-columns: 18px 0fr;
+  column-gap: 0px;
+  transition:
+    grid-template-columns 240ms var(--ease-ui),
+    column-gap 240ms var(--ease-ui);
+}
+
+.dock-pill[data-active='true'] .dock-pill-grid,
+.dock-pill[data-preview='true'] .dock-pill-grid {
+  grid-template-columns: 18px 1fr;
+  column-gap: 6px;
+}
+
+.dock-pill[data-preview='true'] {
+  transform: translate3d(0, -3px, 0) scale(1.06);
+}
+
+.dock-pill-label {
+  overflow: hidden;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 180ms var(--ease-ui);
+}
+
+.dock-pill[data-active='true'] .dock-pill-label,
+.dock-pill[data-preview='true'] .dock-pill-label {
+  opacity: 1;
+}
+
+/* Hide browser-native Edge/IE password reveal eye so custom toggle never doubles up */
+input[type='password']::-ms-reveal,
+input[type='password']::-ms-clear {
+  display: none;
+}
+
+/* Uniform Minimal Dotted-Square Background Pattern */
+.tab-pattern-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--pattern-ink) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* Segmented Switcher */
+.spine-segment {
+  display: inline-flex;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.spine-seg-btn {
+  border-radius: 9999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-mute);
+  border: 1px solid transparent;
+  transition: background-color 160ms var(--ease-ui), color 160ms var(--ease-ui);
+  white-space: nowrap;
+}
+
+.spine-seg-btn:hover {
+  color: var(--text-ink);
+}
+
+.spine-seg-btn.active,
+.spine-segment button[data-active='true'] {
+  background-color: var(--brand-spine);
+  color: #ffffff;
+  border: 1px solid var(--brand-spine);
+}
+
+/* GPU-friendly bar fill & strict-mode-safe replay animations */
+.bar-fill {
+  transform-origin: left;
+  transition: transform 420ms var(--ease-ui);
+}
+
+@keyframes ringSweepIn {
+  from {
+    stroke-dashoffset: var(--ring-circ);
+  }
+  to {
+    stroke-dashoffset: var(--ring-offset);
+  }
+}
+
+@keyframes barGrowYIn {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes barGrowXIn {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes trendDrawIn {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes fadeSoftIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.12;
+  }
+}
+
+.animate-ring-sweep {
+  animation: ringSweepIn 560ms var(--ease-ui) both;
+}
+
+.animate-bar-y {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: barGrowYIn 500ms var(--ease-ui) both;
+}
+
+.animate-bar-x {
+  transform-origin: left;
+  animation: barGrowXIn 500ms var(--ease-ui) both;
+}
+
+.animate-trend-draw {
+  animation: trendDrawIn 620ms var(--ease-ui) both;
+}
+
+.animate-area-fade {
+  animation: fadeSoftIn 520ms var(--ease-ui) both;
+}
+
+/* Fast left-middle GPU scroll-reveal for card grids */
+.reveal-card {
+  opacity: 0;
+  transform: translate3d(-20px, 10px, 0) scale(0.985);
+  transition:
+    opacity 210ms var(--ease-ui),
+    transform 230ms var(--ease-ui);
+}
+
+.reveal-card[data-visible='true'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+/* Directional Tab Transitions (190ms GPU translateX + opacity) */
+.tab-enter {
+  animation: tabSwap 190ms var(--ease-ui) forwards;
+}
+
+.tab-enter-next {
+  animation: tabSlideNext 190ms var(--ease-ui) forwards;
+}
+
+.tab-enter-prev {
+  animation: tabSlidePrev 190ms var(--ease-ui) forwards;
+}
+
+@keyframes tabSwap {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tabSlideNext {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tabSlidePrev {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Popover Enter / Exit Choreography */
+.popover-enter {
+  animation: popoverIn 180ms var(--ease-pop) forwards;
+}
+
+.popover-exit {
+  animation: popoverOut 130ms ease-in forwards;
+}
+
+@keyframes popoverIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes popoverOut {
+  from {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96) translate3d(0, -4px, 0);
+  }
+}
+
+/* Loading Skeleton using glass surface tokens */
+.skeleton-block {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-inset);
+  border-radius: 18px;
+}
+
+.skeleton-block::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.38) 50%,
+    transparent 100%
+  );
+  animation: skeletonSweep 1.2s ease-in-out infinite;
+}
+
+html.dark .skeleton-block::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 100%
+  );
+}
+
+@keyframes skeletonSweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Hide browser-native password reveal button so custom toggle isn't duplicated */
+input[type='password']::-ms-reveal,
+input[type='password']::-ms-clear {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .tab-enter,
+  .tab-enter-next,
+  .tab-enter-prev,
+  .popover-enter,
+  .popover-exit,
+  .reveal-card,
+  .animate-ring-sweep,
+  .animate-bar-y,
+  .animate-bar-x,
+  .animate-trend-draw,
+  .animate-area-fade,
+  .skeleton-block::after,
+  .dock-pill,
+  .dock-pill-grid,
+  .dock-pill-label {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}

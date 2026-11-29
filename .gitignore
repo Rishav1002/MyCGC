@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+out/
+.vercel/
+coverage/
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+*.log
+*.zip
+CGC-UI/
+.DS_Store
+Thumbs.db
+docs/ERP_API_SPEC.md

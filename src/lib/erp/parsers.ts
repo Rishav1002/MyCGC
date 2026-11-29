@@ -1,0 +1,824 @@
+import * as cheerio from 'cheerio';
+import type {
+  AcademicHubData,
+  AcademicSubjectHub,
+  AssignmentItem,
+  CampusEvent,
+  ChartDataPayload,
+  EContentItem,
+  EventCategory,
+  ExamDateItem,
+  ExamResultGroup,
+  ExamSubjectScore,
+  FeeItem,
+  HolidayItem,
+  LectureLogEntry,
+  MentorInfo,
+  NoticeItem,
+  ProfileDetails,
+  RoutineSlot,
+  SyllabusItem,
+} from '@/types/portal';
+import { parseFlexibleDateToIso, parseTimeRange } from '@/lib/attendance-math';
+
+function clean(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function parseNumber(text: string): number {
+  const num = Number(text.replace(/[^0-9.]/g, ''));
+  return Number.isFinite(num) ? num : 0;
+}
+
+function classifyEventCategory(title: string): EventCategory {
+  const t = title.toLowerCase();
+  if (t.includes('placement')) return 'Placement';
+  if (t.includes('workshop')) return 'Workshop';
+  if (t.includes('meeting') || t.includes('dcc')) return 'Meeting';
+  if (t.includes('sport') || t.includes('kabaddi') || t.includes('cricket') || t.includes('tournament')) return 'Sports';
+  return 'Event';
+}
+
+export function parseDashboard(html: string) {
+  const $ = cheerio.load(html);
+
+  const userName = clean($('#ctl00_lblUserName').text());
+  const headerAvatarSrc = $('#ctl00_imgUser').attr('src') || '';
+  const profileBase64Img = $('#ctl00_ContentPlaceHolder1_StudentProfilePhoto_imgStudent').attr('src') || '';
+
+  const overallAttendanceText = clean($('#ctl00_ContentPlaceHolder1_divAttendance .atten-percentage').text());
+  const overallPortalPct = parseNumber(overallAttendanceText);
+
+  const enrollmentNo = clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblEnrollmentNoForLabBatch').text());
+  const classSection = clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblClassForLabBatch').text());
+  const labBatch = clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblLabBatchForLabBatch').text());
+  const currentCpi = clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblCurrentCPI').text());
+  const instituteEmail = clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblInstituteEmail').text());
+
+  const mentor: MentorInfo = {
+    name: clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblMentorNameForLabBatch').text()),
+    department: clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblMentorDeptForLabBatch').text()),
+    contact: clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblMentorContactForLabBatch').text()).replace(/^-+/, ''),
+    email: clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblMentorMailForLabBatch').text()),
+    location: clean($('#ctl00_ContentPlaceHolder1_PopupCTRLMain_lblMentorLocForLabBatch').text()),
+  };
+
+  const events: CampusEvent[] = [];
+  $('.student-club-section .club-main-row .club-row').each((idx, row) => {
+    const title = clean($(row).find('.club-icon-title h3').text());
+    if (!title) return;
+    const dtls = $(row).find('.club-dtl').map((_, el) => clean($(el).text())).get();
+    const [fromDate = '', startTime = '', toDate = '', endTime = ''] = dtls;
+    const isoDate = parseFlexibleDateToIso(fromDate) || fromDate;
+    events.push({
+      id: `ev-${idx}`,
+      title,
+      fromDate,
+      startTime,
+      toDate,
+      endTime,
+      isoDate,
+      category: classifyEventCategory(title),
+    });
+  });
+
+  const recentContent: EContentItem[] = [];
+  $('#ctl00_ContentPlaceHolder1_dlEContent tr').each((_, tr) => {
+    const subject = clean($(tr).find('.cntnt-title').text());
+    const title = clean($(tr).find('.cntnt-desc').text());
+    const day = clean($(tr).find('.dt-1').text());
+    const mnthYr = clean($(tr).find('.mnth-yr').text());
+    const link = $(tr).find('a[id$="lnkDownloadDocs"]').attr('href') || '';
+    if (!subject && !title) return;
+    recentContent.push({
+      subject,
+      title,
+      docType: 'Lecture Note/OHPs/PPTs',
+      date: clean(`${day} ${mnthYr}`),
+      downloadUrl: link ? new URL(link, 'https://student.cgc.ac.in/').toString() : '#',
+    });
+  });
+
+  return {
+    userName,
+    headerAvatarSrc,
+    profileBase64Img: profileBase64Img.startsWith('data:image/') ? profileBase64Img : null,
+    overallPortalPct,
+    enrollmentNo,
+    classSection,
+    labBatch,
+    currentCpi,
+    instituteEmail,
+    mentor,
+    events,
+    recentContent,
+  };
+}
+
+export function parseSpiCpi(jsonText: string): string {
+  try {
+    const outer = JSON.parse(jsonText) as { d?: string };
+    const rows = JSON.parse(outer.d || '[]') as Array<Record<string, unknown>>;
+    if (!Array.isArray(rows) || !rows.length) return 'N/A';
+    const last = rows[rows.length - 1];
+    const val = last.CPI ?? last.CGPA ?? last.SPI ?? last.SGPA;
+    return val !== undefined && val !== null ? String(val) : 'N/A';
+  } catch {
+    return 'N/A';
+  }
+}
+
+function parseLectureUl(
+  $: cheerio.CheerioAPI,
+  ulEl: cheerio.Cheerio<any>,
+  dateIso: string,
+  dateLabel: string
+): LectureLogEntry[] {
+  const entries: LectureLogEntry[] = [];
+  ulEl.find('li').each((idx, li) => {
+    const rawSub = clean($(li).find('.stp-detail h5').text());
+    if (!rawSub) return;
+    const subMatch = rawSub.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+    const subjectShort = subMatch ? subMatch[1].trim() : rawSub;
+    const lectureType = subMatch ? subMatch[2].trim() : 'T';
+    const timeRange = clean($(li).find('.stp-detail p').text());
+    const statusText = clean($(li).find('.fac-status .status').text());
+    const facultyInitials = clean($(li).find('.fac-status p').text());
+    const numText = clean($(li).find('.num').text());
+
+    entries.push({
+      dateIso,
+      dateLabel,
+      index: Number(numText) || idx + 1,
+      subjectShort,
+      lectureType,
+      timeRange,
+      status: /absent/i.test(statusText) ? 'Absent' : 'Present',
+      facultyInitials,
+    });
+  });
+  return entries;
+}
+
+export function parseAttendancePage(html: string, fallbackTodayIso: string) {
+  const $ = cheerio.load(html);
+  const overallPortalPct = parseNumber(clean($('.atten-head .attendance-count').text()));
+  const cols = $('.aten-yes-tdy .col-md-4');
+
+  const todayCol = cols.eq(1);
+  const todayLabel = clean(todayCol.find('.heading-2 .date-inr').text());
+  const todayIso = parseFlexibleDateToIso(todayLabel) || fallbackTodayIso;
+  const todayLectures = parseLectureUl($, todayCol.find('.atten-sub.bus-stops ul'), todayIso, todayLabel || todayIso);
+
+  const yestCol = cols.eq(2);
+  const yestLabel = clean(yestCol.find('.heading-2 .date-inr').text());
+  const yestIso = parseFlexibleDateToIso(yestLabel);
+  const yesterdayLectures = yestIso
+    ? parseLectureUl($, yestCol.find('.atten-sub.bus-stops ul'), yestIso, yestLabel)
+    : [];
+
+  return { overallPortalPct, todayIso, todayLectures, yestIso, yesterdayLectures };
+}
+
+export function parseDateWiseAttendanceCol(html: string, dateIso: string, dateLabel: string): LectureLogEntry[] {
+  const $ = cheerio.load(html);
+  const cols = $('.aten-yes-tdy .col-md-4');
+  let matchedEntries: LectureLogEntry[] = [];
+
+  // 1. Prefer any column whose explicit date header matches dateIso
+  cols.each((_, col) => {
+    const headerText = clean($(col).find('.heading-2 .date-inr').text() || $(col).find('.heading-2 h2').text());
+    const colIso = parseFlexibleDateToIso(headerText);
+    if (colIso === dateIso) {
+      matchedEntries = parseLectureUl($, $(col).find('.atten-sub.bus-stops ul'), dateIso, headerText || dateLabel);
+      return false;
+    }
+  });
+  if (matchedEntries.length > 0) return matchedEntries;
+
+  // 2. Otherwise inspect the primary query column (eq(0)), verifying ASP.NET didn't return a different explicit date
+  const firstCol = cols.eq(0);
+  if (!firstCol.length) return [];
+
+  const firstHeaderText = clean(firstCol.find('.heading-2 .date-inr').text() || firstCol.find('.heading-2 h2').text());
+  const firstIso = parseFlexibleDateToIso(firstHeaderText);
+  if (firstIso && firstIso !== dateIso) return [];
+
+  const rows = parseLectureUl($, firstCol.find('.atten-sub.bus-stops ul'), dateIso, firstHeaderText || dateLabel);
+  if (!rows.length) return [];
+
+  // If header had no parseable date, check echoed txtLectureDate input value if present
+  const inputVal = clean($('input[name="ctl00$ContentPlaceHolder1$txtLectureDate"]').attr('value') || '');
+  const inputIso = parseFlexibleDateToIso(inputVal);
+  if (inputIso && inputIso !== dateIso) return [];
+
+  return rows;
+}
+
+export function parseChartData(jsonText: string): ChartDataPayload {
+  try {
+    const outer = JSON.parse(jsonText) as { d?: string };
+    const arr = JSON.parse(outer.d || '[[],[],[],[]]') as [string[], number[], number[], number[]];
+    return {
+      subjects: Array.isArray(arr[0]) ? arr[0] : [],
+      lab: Array.isArray(arr[1]) ? arr[1] : [],
+      theory: Array.isArray(arr[2]) ? arr[2] : [],
+      workshop: Array.isArray(arr[3]) ? arr[3] : [],
+    };
+  } catch {
+    return { subjects: [], lab: [], theory: [], workshop: [] };
+  }
+}
+
+export function parseWeeklyTimeTable(html: string): RoutineSlot[] {
+  const $ = cheerio.load(html);
+  const outerTable = $('#Schedule1 > table');
+  if (!outerTable.length) return [];
+
+  const dayMap: Record<string, number> = {
+    sunday: 0,
+    monday: 1,
+    tuesday: 2,
+    wednesday: 3,
+    thursday: 4,
+    friday: 5,
+    saturday: 6,
+  };
+
+  const rows = outerTable.find('> tbody > tr, > tr');
+  if (!rows.length) return [];
+
+  // Map exact table grid column index -> weekday metadata (never assume fixed header skip!)
+  const headerCells = rows.first().children('th, td');
+  const colToDay = new Map<number, { dayName: string; dateLabel: string; dayIndex: number }>();
+  let totalCols = 0;
+
+  headerCells.each((_, cell) => {
+    const colspan = Math.max(1, Number($(cell).attr('colspan') || '1'));
+    const raw = clean($(cell).text());
+    const [dayPart = '', dateLabel = ''] = raw.split(',').map((x) => x.trim());
+    const matchedDay = Object.keys(dayMap).find((d) => dayPart.toLowerCase().startsWith(d));
+    if (matchedDay) {
+      colToDay.set(totalCols, {
+        dayName: matchedDay.charAt(0).toUpperCase() + matchedDay.slice(1),
+        dateLabel,
+        dayIndex: dayMap[matchedDay],
+      });
+    }
+    totalCols += colspan;
+  });
+
+  if (colToDay.size === 0 || totalCols === 0) return [];
+
+  const slots: RoutineSlot[] = [];
+  const spanRemaining = new Array(totalCols).fill(0);
+
+  rows.slice(1).each((_, tr) => {
+    const cells = $(tr).children('th, td');
+    if (!cells.length) return;
+
+    let colIdx = 0;
+    cells.each((__, cellEl) => {
+      while (colIdx < totalCols && spanRemaining[colIdx] > 0) {
+        spanRemaining[colIdx] -= 1;
+        colIdx += 1;
+      }
+      if (colIdx >= totalCols) return false;
+
+      const td = $(cellEl);
+      const rSpan = Math.max(1, Number(td.attr('rowspan') || '1'));
+      const cSpan = Math.max(1, Number(td.attr('colspan') || '1'));
+
+      for (let c = 0; c < cSpan && colIdx + c < totalCols; c++) {
+        if (rSpan > 1) spanRemaining[colIdx + c] = rSpan - 1;
+      }
+
+      const dayMeta = colToDay.get(colIdx);
+      if (dayMeta) {
+        // A cell in Schedule1 can occasionally hold stacked inner lecture anchors; parse each LinkButton3
+        const links = td.find('a[id$="_LinkButton3"]');
+        const timeTextFallback = clean(td.find('span[id$="_Label7"]').first().text());
+
+        links.each((___, linkEl) => {
+          const link3 = $(linkEl);
+          const block = link3.closest('table, div, td');
+          const timeRange =
+            clean(block.find('span[id$="_Label7"]').first().text()) || timeTextFallback;
+          const { startMins, endMins } = parseTimeRange(timeRange);
+          const rawText = clean(link3.text());
+          if (!rawText) return;
+
+          const m = rawText.match(/^([A-Za-z0-9]+)\(([^)]+)\)$/);
+          const subjectShort = m ? m[1] : rawText;
+          const facultyFull = clean(
+            link3.attr('title') ||
+              link3.parent().attr('title') ||
+              td.attr('title') ||
+              (m ? m[2] : ''),
+          );
+          const batch = clean(block.find('a[id$="_LinkButton1"]').first().text());
+          const topic = clean(block.find('a[id$="_LinkButton4"]').first().attr('title') || '');
+
+          slots.push({
+            index: slots.length + 1,
+            dayIndex: dayMeta.dayIndex,
+            dayName: dayMeta.dayName,
+            dateLabel: dayMeta.dateLabel,
+            subjectShort,
+            subjectName: subjectShort,
+            timeRange,
+            startMins,
+            endMins,
+            lectureType: batch ? `Lab (${batch})` : 'Theory',
+            faculty: facultyFull,
+            room: '',
+            topic: topic && topic !== '.' ? topic : undefined,
+          });
+        });
+      }
+
+      colIdx += cSpan;
+    });
+
+    while (colIdx < totalCols) {
+      if (spanRemaining[colIdx] > 0) spanRemaining[colIdx] -= 1;
+      colIdx += 1;
+    }
+  });
+
+  return slots;
+}
+
+export function parseDailyTimeTable(html: string, dayIndex: number, dayName: string): RoutineSlot[] {
+  const $ = cheerio.load(html);
+  const slots: RoutineSlot[] = [];
+
+  $('#ctl00_ContentPlaceHolder1_dlTimeTable tr').each((_, tr) => {
+    const one = clean($(tr).find('td.one').text());
+    const two = clean($(tr).find('td.two').text()).split(' ')[0] || '';
+    const three = clean($(tr).find('td.three').text());
+    const four = clean($(tr).find('td.four').text());
+    const five = clean($(tr).find('td.five').text());
+    if (!one || !two) return;
+
+    const typeMatch = three.match(/\(([^)]+(?:\([^)]*\))?)\)\s*$/);
+    const lectureType = typeMatch ? typeMatch[1].trim() : 'T';
+    const { startMins, endMins } = parseTimeRange(three);
+    const faculty = four.split('-')[0]?.trim() || four;
+
+    slots.push({
+      index: Number(one) || slots.length + 1,
+      dayIndex,
+      dayName,
+      subjectShort: two,
+      subjectName: two,
+      timeRange: three.replace(/\s*-\s*\(.*$/, '').trim(),
+      startMins,
+      endMins,
+      lectureType,
+      faculty,
+      room: five || (four.includes('-') ? four.split('-').slice(1).join('-') : ''),
+    });
+  });
+
+  return slots;
+}
+
+export function parseProfile(html: string): {
+  profile: ProfileDetails;
+  studentId: string;
+  rollNo: string;
+  enrollmentNo: string;
+  fullName: string;
+  program: string;
+  semester: string;
+  academicYear: string;
+} {
+  const $ = cheerio.load(html);
+  const g = (id: string) => clean($(`#ctl00_ContentPlaceHolder1_${id}`).text());
+
+  const fullName = g('lblFullName') || clean(`${g('lblFirstName')} ${g('lblLastName')}`);
+  const studentId = g('lblStudentid');
+  const rollNo = g('lblRollNo');
+  const enrollmentNo = g('lblEnrollmentNo');
+  const program = g('lblStream');
+  const semester = g('lblAdmissionSemester');
+  const academicYear = g('lblAcademicYear');
+
+  const academic: Record<string, string> = {};
+  const personal: Record<string, string> = {};
+  const contact: Record<string, string> = {};
+
+  // Build dynamic Label -> Value map from ASP.NET form/table markup so we never trust misaligned IDs alone
+  const domPairs = new Map<string, string>();
+  $('label, th, td.lbl, .control-label').each((_, el) => {
+    const labelText = clean($(el).text()).replace(/:$/, '').toLowerCase();
+    if (!labelText || labelText.length > 48) return;
+    const siblingVal =
+      clean($(el).next().text()) ||
+      clean($(el).parent().find('span, p, .form-control-static').first().text());
+    if (siblingVal && siblingVal !== labelText) {
+      domPairs.set(labelText, siblingVal);
+    }
+  });
+
+  const pickValidPct = (raw: string): string => {
+    const cleaned = raw.replace(/%/g, '').trim();
+    if (!/^\d{1,3}(\.\d{1,2})?$/.test(cleaned)) return '';
+    const num = Number(cleaned);
+    return num > 0 && num <= 100 ? `${num}%` : '';
+  };
+
+  const isBogusBoard = (raw: string): boolean =>
+    !raw ||
+    /^(offline|online|n\/a|-+|\d+)$/i.test(raw.trim()) ||
+    /\d{1,2}:\d{2}\s*(AM|PM)/i.test(raw);
+
+  const addIf = (obj: Record<string, string>, label: string, val: string) => {
+    const v = val.trim();
+    if (!v || v === '-' || v === 'N/A' || /^offline$/i.test(v)) return;
+    if (/\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}/.test(v)) return;
+    obj[label] = v;
+  };
+
+  addIf(academic, 'Program / Stream', program);
+  addIf(academic, 'Student ID', studentId);
+  addIf(academic, 'Roll Number', rollNo);
+  addIf(academic, 'Enrollment No', enrollmentNo);
+  addIf(academic, 'Academic Year', academicYear);
+  addIf(academic, 'Semester', semester);
+  addIf(academic, 'Base Exam', g('lblBaseExam'));
+
+  const board10Raw = g('lbl10Board') || domPairs.get('10th board') || '';
+  const pct10 = pickValidPct(g('lbl10ThPercentage') || g('lbl10ThPer') || g('lbl10Percentage'));
+  if (!isBogusBoard(board10Raw) || pct10) {
+    addIf(
+      academic,
+      '10th Board',
+      [!isBogusBoard(board10Raw) ? board10Raw : '', pct10 ? `(${pct10})` : ''].filter(Boolean).join(' '),
+    );
+  }
+
+  const board12Raw = g('lbl12Board') || domPairs.get('12th board') || '';
+  const pct12 = pickValidPct(g('lbl12ThPercentage') || g('lbl12ThPer') || g('lbl12Percentage'));
+  if (!isBogusBoard(board12Raw) || pct12) {
+    addIf(
+      academic,
+      '12th Board',
+      [!isBogusBoard(board12Raw) ? board12Raw : '', pct12 ? `(${pct12})` : ''].filter(Boolean).join(' '),
+    );
+  }
+
+  addIf(personal, 'Full Name', fullName);
+  addIf(personal, "Father's Name", g('lblFatherName'));
+  addIf(personal, 'Gender', g('lblGender'));
+  addIf(personal, 'Birth Date', g('lblBirthDate'));
+  addIf(personal, 'Blood Group', g('lblBloodGroup'));
+  addIf(personal, 'Category', g('lblCastCategory'));
+  addIf(personal, 'Admission Quota', g('lblAdmissionQuota'));
+
+  addIf(contact, 'Student Mobile', g('lblStudentMobileNo'));
+  addIf(contact, 'Student Email', g('lblStudentEmail'));
+  addIf(contact, "Father's Mobile", g('lblFatherMobileNo'));
+  addIf(contact, "Mother's Mobile", g('lblMotherMobileNo'));
+  addIf(contact, 'Parent Email', g('lblParentEmail'));
+  addIf(contact, 'Present City', clean(`${g('lblPresentCity')}, ${g('lblPresentState')}`).replace(/^,\s*|,\s*$/g, ''));
+  addIf(contact, 'Permanent City', clean(`${g('lblPerCity')}, ${g('lblPerState')}`).replace(/^,\s*|,\s*$/g, ''));
+
+  return {
+    profile: { academic, personal, contact },
+    studentId,
+    rollNo,
+    enrollmentNo,
+    fullName,
+    program,
+    semester,
+    academicYear,
+  };
+}
+
+export function parseFeesPending(html: string): FeeItem[] {
+  const $ = cheerio.load(html);
+  const items: FeeItem[] = [];
+  $('#ctl00_ContentPlaceHolder1_divPending table.tble-design tr').slice(1).each((idx, tr) => {
+    const academicYear = clean($(tr).find('span[id$="_lblAcademicYear"]').text());
+    const semester = clean($(tr).find('span[id$="_lblSemesterID"]').text());
+    const feeType = clean($(tr).find('span[id$="_lblFeeType"]').text());
+    const amount = parseNumber(clean($(tr).find('span[id$="_lblAmount"]').text()));
+    if (!feeType && !amount) return;
+    items.push({
+      id: `pending-${idx}`,
+      academicYear,
+      semester: semester ? `Sem ${semester}` : '',
+      feeType,
+      amount,
+      status: 'pending',
+    });
+  });
+  return items;
+}
+
+export function parseFeesPaid(html: string): FeeItem[] {
+  const $ = cheerio.load(html);
+  const items: FeeItem[] = [];
+  $('#ctl00_ContentPlaceHolder1_divPaid table.tble-design tr').slice(1).each((idx, tr) => {
+    const tds = $(tr).find('td');
+    if (tds.length < 5) return;
+    const academicYear = clean(tds.eq(0).text());
+    const receiptDate = clean(tds.eq(1).text());
+    const semester = clean(tds.eq(2).text());
+    const feeType = clean(tds.eq(3).text());
+    const amount = parseNumber(clean(tds.eq(4).text()));
+    if (!feeType && !amount) return;
+    items.push({
+      id: `paid-${idx}`,
+      academicYear,
+      semester,
+      receiptDate,
+      feeType,
+      amount,
+      status: 'paid',
+    });
+  });
+  return items;
+}
+
+export function parseResults(html: string): ExamResultGroup[] {
+  const $ = cheerio.load(html);
+  const activeSem = clean($('#ctl00_ContentPlaceHolder1_UpdatePanel2 ul.nav-tabs li.active a').text()) || 'SEM 1';
+  const groups: ExamResultGroup[] = [];
+
+  $('#ctl00_ContentPlaceHolder1_divExamTypes .accordion').each((_, acc) => {
+    const examType = clean($(acc).find('span[id$="_lblExamType"]').text());
+    if (!examType) return;
+
+    const subjects: ExamSubjectScore[] = [];
+    $(acc).find('table.tble-design tr').slice(1).each((__, tr) => {
+      const subjEl = $(tr).find('span[id$="_lblSubject"]');
+      const shortCode = clean(subjEl.text());
+      if (!shortCode) return;
+      const fullName = clean(subjEl.attr('title') || shortCode);
+      const subjectCode = clean($(tr).find('span[id$="_lblGTUSubjectCode"]').text());
+      const totalMarks = parseNumber(clean($(tr).find('span[id$="_lblTotalMarks"]').text()));
+      const obtainedMarks = parseNumber(clean($(tr).find('span[id$="_lblMarks"]').text()));
+      const status = clean($(tr).find('span[id$="_lblStatus"]').text());
+      const isAbsent = $(tr).find('input[id$="_hdlfldIsAbsent"]').val() === 'Y';
+
+      subjects.push({
+        shortCode,
+        subjectCode,
+        fullName,
+        totalMarks,
+        obtainedMarks,
+        status: status === '-' ? '' : status,
+        isAbsent,
+      });
+    });
+
+    if (subjects.length) {
+      groups.push({
+        semester: activeSem,
+        examType,
+        subjects,
+      });
+    }
+  });
+
+  return groups;
+}
+
+export function parseExamDatesheet(html: string): ExamDateItem[] {
+  const $ = cheerio.load(html);
+  const items: ExamDateItem[] = [];
+
+  $('#ctl00_ContentPlaceHolder1_divExamResultSubject table tr').slice(1).each((_, tr) => {
+    const subjectShort = clean($(tr).find('span[id$="_lblSubject"]').text());
+    const subjectCode = clean($(tr).find('span[id$="_lblSubjectCode"]').text());
+    const dateStr = clean($(tr).find('span[id$="_lblDateOfExam"]').text());
+    const fromTime = clean($(tr).find('span[id$="_lblFromTime"]').text());
+    const toTime = clean($(tr).find('span[id$="_lblToTime"]').text()).replace(/^:\s*/, '');
+    const location = clean($(tr).find('span[id$="_lblLocation"]').text()) || 'TBA';
+    const blockNo = clean($(tr).find('span[id$="_lblBlockNo"]').text());
+    const examType = clean($(tr).find('span[id$="_Label1"]').text()) || 'FINAL EXAM';
+    if (!subjectShort) return;
+
+    items.push({
+      subjectShort,
+      subjectCode,
+      subjectName: subjectShort,
+      dateStr,
+      isoDate: parseFlexibleDateToIso(dateStr),
+      fromTime,
+      toTime,
+      location,
+      blockNo,
+      examType,
+    });
+  });
+
+  return items;
+}
+
+export function parseAcademicHome(html: string): AcademicHubData {
+  const $ = cheerio.load(html);
+  const totalAssignments = parseNumber(clean($('#ctl00_ContentPlaceHolder1_TootalAssign').text()));
+  const submittedAssignments = parseNumber(clean($('#ctl00_ContentPlaceHolder1_TootalAssignDon').text()));
+
+  const subjects: AcademicSubjectHub[] = [];
+  $('.stdnt-sub-cols > .well').each((_, card) => {
+    const anchor = $(card).find('a[id$="_aTagSubjectSyllabus"]');
+    if (!anchor.length) return;
+    const fullName = clean(anchor.find('span').text());
+    const headerClone = anchor.clone();
+    headerClone.find('span, i').remove();
+    const codePart = clean(headerClone.text());
+    const m = codePart.match(/^([A-Za-z0-9]+)\s*\(\s*([^)]+)\s*\)$/);
+    const shortCode = m ? m[1] : codePart;
+    const courseCode = m ? m[2] : codePart;
+
+    const weeklyDays = clean($(card).find('h3.txt-blue').text());
+    const syllabusPct = parseNumber(clean($(card).find('h3.txt-green').text()));
+    const href = anchor.attr('href') || '#';
+
+    subjects.push({
+      shortCode,
+      courseCode,
+      fullName: fullName || shortCode,
+      weeklyDays,
+      syllabusPct,
+      detailUrl: href !== '#' ? new URL(href, 'https://student.cgc.ac.in/AcademicDash/StudentUI/').toString() : '#',
+    });
+  });
+
+  return {
+    totalAssignments,
+    submittedAssignments,
+    subjects,
+    recentContent: [],
+    assignments: [],
+    syllabi: [],
+  };
+}
+
+/**
+ * Parses `Econtent.aspx` document archive rows (`grdDocumentGroup`).
+ */
+export function parseEcontentPage(html: string): EContentItem[] {
+  const $ = cheerio.load(html);
+  const items: EContentItem[] = [];
+
+  $('#ctl00_ContentPlaceHolder1_grdDocumentGroup tr, table.tble-design tr')
+    .slice(1)
+    .each((_, tr) => {
+      const tds = $(tr).find('td');
+      if (tds.length < 3) return;
+      const texts = tds.map((__, td) => clean($(td).text())).get();
+      const link = $(tr).find('a[href]').attr('href') || '';
+      const subject = texts[0] || '';
+      const title = texts[1] || texts[2] || '';
+      const docType = texts.find((t) => /ppt|pdf|doc|note|manual|syllabus/i.test(t)) || 'Material';
+      const date = texts.find((t) => /\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3}/i.test(t)) || '';
+      if (!title) return;
+      items.push({
+        subject,
+        title,
+        docType,
+        date,
+        downloadUrl: link && !link.startsWith('javascript:')
+          ? new URL(link, 'https://student.cgc.ac.in/').toString()
+          : '#',
+      });
+    });
+
+  return items;
+}
+
+/**
+ * Parses per-subject `StudentSubjectDetails.aspx?MyPara=...` tabs:
+ * `#econtent` (PPT/PDF/DOC notes), `#assign` (assignments with dates), and `#syllabus` (units).
+ */
+export function parseSubjectDetailsPage(
+  html: string,
+  subjectShort: string,
+): {
+  notes: EContentItem[];
+  assignments: AssignmentItem[];
+  syllabi: SyllabusItem[];
+} {
+  const $ = cheerio.load(html);
+  const notes: EContentItem[] = [];
+  const assignments: AssignmentItem[] = [];
+  const syllabi: SyllabusItem[] = [];
+
+  // 1. E-Content / Notes tab (#econtent)
+  $('#econtent tr, #econtent .well, #econtent .card').each((_, el) => {
+    const isRow = el.tagName?.toLowerCase() === 'tr';
+    if (isRow && $(el).find('th').length) return;
+    const tds = isRow ? $(el).find('td') : null;
+    const title = isRow
+      ? clean(tds!.eq(1).text() || tds!.eq(0).text())
+      : clean($(el).find('h4, h5, strong, .title').first().text());
+    if (!title || /^sr\.?\s*no$/i.test(title)) return;
+
+    const rawText = clean($(el).text());
+    const dateMatch = rawText.match(/\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b/);
+    const extMatch = rawText.match(/\b(PDF|PPTX?|DOCX?|XLSX?|TXT)\b/i);
+    const link = $(el).find('a[href]').attr('href') || '';
+
+    notes.push({
+      subject: subjectShort,
+      title,
+      docType: extMatch ? extMatch[1].toUpperCase() : 'Notes',
+      date: dateMatch ? dateMatch[1] : '',
+      downloadUrl: link && !link.startsWith('javascript:')
+        ? new URL(link, 'https://student.cgc.ac.in/AcademicDash/StudentUI/').toString()
+        : '#',
+    });
+  });
+
+  // 2. Assignments tab (#assign)
+  $('#assign tr, #assign .well, #assign .card').each((idx, el) => {
+    const isRow = el.tagName?.toLowerCase() === 'tr';
+    if (isRow && $(el).find('th').length) return;
+    const tds = isRow ? $(el).find('td') : null;
+    const title = isRow
+      ? clean(tds!.eq(1).text() || tds!.eq(0).text())
+      : clean($(el).find('h4, h5, strong, .title').first().text());
+    if (!title || /^sr\.?\s*no$/i.test(title)) return;
+
+    const rawText = clean($(el).text());
+    const dates = rawText.match(/\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b/g) || [];
+    const submitted = /submitted|done|completed|evaluated|checked/i.test(rawText);
+    const link = $(el).find('a[href]').attr('href') || '';
+
+    assignments.push({
+      id: `${subjectShort}-asg-${idx}`,
+      subjectShort,
+      title,
+      assignedDate: dates[0] || '',
+      dueDate: dates[1] || dates[0] || '',
+      status: submitted ? 'Submitted' : 'Pending',
+      downloadUrl: link && !link.startsWith('javascript:')
+        ? new URL(link, 'https://student.cgc.ac.in/AcademicDash/StudentUI/').toString()
+        : undefined,
+    });
+  });
+
+  // 3. Syllabus tab (#syllabus)
+  $('#syllabus tr, #syllabus .well, #syllabus li').each((idx, el) => {
+    const isRow = el.tagName?.toLowerCase() === 'tr';
+    if (isRow && $(el).find('th').length) return;
+    const tds = isRow ? $(el).find('td') : null;
+    const unit = isRow ? clean(tds!.eq(0).text()) : `Unit ${idx + 1}`;
+    const title = isRow
+      ? clean(tds!.eq(1).text() || tds!.eq(0).text())
+      : clean($(el).find('h4, h5, strong').first().text() || $(el).text());
+    if (!title || /^sr\.?\s*no$/i.test(title)) return;
+    const topics = isRow ? clean(tds!.eq(2).text()) : '';
+    const status = isRow ? clean(tds!.last().text()) : '';
+
+    syllabi.push({
+      subjectShort,
+      unit: unit || `Unit ${idx + 1}`,
+      title,
+      topics,
+      status: /complete|done/i.test(status) ? 'Completed' : status || 'In Progress',
+    });
+  });
+
+  return { notes, assignments, syllabi };
+}
+
+export function parseNotices(html: string): NoticeItem[] {
+  const $ = cheerio.load(html);
+  const items: NoticeItem[] = [];
+  $('table.tble-design tr').slice(1).each((idx, tr) => {
+    const tds = $(tr).find('td');
+    if (tds.length < 2) return;
+    const title = clean(tds.eq(1).text() || tds.eq(0).text());
+    if (!title) return;
+    const date = clean(tds.eq(0).text());
+    const link = $(tr).find('a').attr('href');
+    items.push({
+      id: `notice-${idx}`,
+      title,
+      date,
+      category: 'Portal',
+      downloadUrl: link && !link.startsWith('javascript:') ? new URL(link, 'https://student.cgc.ac.in/').toString() : undefined,
+    });
+  });
+  return items;
+}
+
+export function parseHolidays(html: string): HolidayItem[] {
+  const $ = cheerio.load(html);
+  const items: HolidayItem[] = [];
+  $('#ctl00_ContentPlaceHolder1_UpdatePanel1 table tr').slice(1).each((_, tr) => {
+    const tds = $(tr).find('td');
+    if (tds.length < 2) return;
+    const date = clean(tds.eq(0).text());
+    const title = clean(tds.eq(1).text());
+    if (title) items.push({ date, title });
+  });
+  return items;
+}

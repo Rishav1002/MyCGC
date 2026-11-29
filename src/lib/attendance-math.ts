@@ -1,0 +1,415 @@
+import type {
+  AttendanceStatus,
+  ChartDataPayload,
+  ExamDateItem,
+  LectureLogEntry,
+  PortalSnapshot,
+  RoutineSlot,
+  SubjectAttendance,
+} from '@/types/portal';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export interface AttendanceStats {
+  pct: number;
+  missed: number;
+  safeToSkip: number;
+  mustAttend: number;
+  status: AttendanceStatus;
+}
+
+export function computeAttendanceStats(
+  present: number,
+  total: number,
+  goalPct: number
+): AttendanceStats {
+  const safeGoal = Math.min(99, Math.max(1, goalPct));
+  const pct = total > 0 ? (present / total) * 100 : 0;
+  const g = safeGoal / 100;
+  const safeToSkip = pct >= safeGoal ? Math.max(0, Math.floor((present - g * total) / g)) : 0;
+  const mustAttend = pct >= safeGoal ? 0 : Math.max(0, Math.ceil((g * total - present) / (1 - g)));
+
+  let status: AttendanceStatus = 'critical';
+  if (pct >= safeGoal + 5) status = 'safe';
+  else if (pct >= safeGoal) status = 'warning';
+
+  return {
+    pct,
+    missed: Math.max(0, total - present),
+    safeToSkip,
+    mustAttend,
+    status,
+  };
+}
+
+/** Formats YYYY-MM-DD as Moment 'll' ("Nov 27, 2026") required by CGC Attendance.aspx. */
+export function formatDateMomentLl(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  return `${MONTHS[m - 1]} ${d}, ${y}`;
+}
+
+export function toLocalIsoDate(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/** Parses DD-MM-YYYY, DD-Mon-YYYY, DD Mon, YYYY, MM/DD/YYYY, or MMM D, YYYY into YYYY-MM-DD. */
+export function parseFlexibleDateToIso(raw: string): string {
+  const trimmed = raw.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    const [, dd, mm, yyyy] = dmy;
+    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  }
+
+  const dMonY = trimmed.match(/^(\d{1,2})[-\s]+([A-Za-z]{3,9})[-\s]+(\d{4})$/);
+  if (dMonY) {
+    const mIdx = MONTHS.findIndex((x) => x.toLowerCase() === dMonY[2].slice(0, 3).toLowerCase());
+    if (mIdx >= 0) {
+      return `${dMonY[3]}-${String(mIdx + 1).padStart(2, '0')}-${dMonY[1].padStart(2, '0')}`;
+    }
+  }
+
+  const monDY = trimmed.match(/^([A-Za-z]{3,9})[-\s]+(\d{1,2})[-\s]+(\d{4})$/);
+  if (monDY) {
+    const mIdx = MONTHS.findIndex((x) => x.toLowerCase() === monDY[1].slice(0, 3).toLowerCase());
+    if (mIdx >= 0) {
+      return `${monDY[3]}-${String(mIdx + 1).padStart(2, '0')}-${monDY[2].padStart(2, '0')}`;
+    }
+  }
+
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? '' : toLocalIsoDate(parsed);
+}
+
+export function buildDateRangeIso(startIso: string, endIso: string): string[] {
+  const out: string[] = [];
+  const start = new Date(`${startIso}T12:00:00`);
+  const end = new Date(`${endIso}T12:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return out;
+  for (let cur = new Date(start), guard = 0; cur <= end && guard < 180; cur.setDate(cur.getDate() + 1), guard++) {
+    out.push(toLocalIsoDate(cur));
+  }
+  return out;
+}
+
+export function parseTimeToMins(raw: string): number {
+  const m = raw.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+  if (!m) return 0;
+  let h = Number(m[1]);
+  const mins = Number(m[2]);
+  const mer = m[3]?.toUpperCase();
+  if (mer === 'PM' && h < 12) h += 12;
+  if (mer === 'AM' && h === 12) h = 0;
+  return h * 60 + mins;
+}
+
+export function parseTimeRange(range: string): { startMins: number; endMins: number } {
+  const cleaned = range.replace(/\s*-\s*\(.*$/, '').trim();
+  const parts = cleaned.split(/\s*(?:to|-|–)\s*/i);
+  if (parts.length < 2) return { startMins: 0, endMins: 0 };
+  let startMins = parseTimeToMins(parts[0]);
+  let endMins = parseTimeToMins(parts[1]);
+  // Portal daily timetable sometimes omits AM/PM (e.g. "1:35-2:20" afternoon)
+  if (!/[AP]M/i.test(parts[0]) && startMins > 0 && startMins < 7 * 60) startMins += 12 * 60;
+  if (!/[AP]M/i.test(parts[1]) && endMins > 0 && endMins < 7 * 60) endMins += 12 * 60;
+  return { startMins, endMins };
+}
+
+export function formatMins12h(mins: number): string {
+  const h24 = Math.floor(mins / 60);
+  const m = String(mins % 60).padStart(2, '0');
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  const mer = h24 >= 12 ? 'PM' : 'AM';
+  return `${h12}:${m} ${mer}`;
+}
+
+export interface TrendPoint {
+  dateIso: string;
+  label: string;
+  pct: number;
+  present: number;
+  total: number;
+}
+
+function isFullFacultyName(name: string): boolean {
+  const cleaned = name.trim();
+  return cleaned.length > 5 && (cleaned.includes(' ') || cleaned.includes('.'));
+}
+
+function normalizeFacultyTitle(name: string): string {
+  return name.replace(/\s+/g, ' ').trim();
+}
+
+function getInitialVariants(fullName: string): string[] {
+  const stripped = fullName
+    .replace(/\b(?:dr|mr|mrs|ms|miss|prof|er)\.?\s+/gi, ' ')
+    .replace(/\./g, ' ')
+    .trim();
+  const words = stripped.split(/\s+/).filter((w) => /^[A-Za-z]/.test(w));
+  if (words.length < 2) return [];
+  const all = words.map((w) => w[0].toUpperCase()).join('');
+  const firstLast = `${words[0][0].toUpperCase()}${words[words.length - 1][0].toUpperCase()}`;
+  return Array.from(new Set([all, firstLast]));
+}
+
+function chooseRicherFaculty(current: string | undefined, candidate: string): string {
+  const cand = normalizeFacultyTitle(candidate);
+  if (!cand) return current || '';
+  if (!current) return cand;
+  const curFull = isFullFacultyName(current);
+  const candFull = isFullFacultyName(cand);
+  if (candFull && !curFull) return cand;
+  if (curFull && !candFull) return current;
+  return cand.length > current.length ? cand : current;
+}
+
+export interface FacultyDirectory {
+  byShort: Map<string, string>;
+  initialsToFull: Map<string, Set<string>>;
+}
+
+/**
+ * Builds a unified faculty lookup across weeklyRoutine, dailyRoutine, and mentor info,
+ * preferring full faculty names over initials.
+ */
+export function buildFacultyDirectory(snapshot: PortalSnapshot): FacultyDirectory {
+  const byShort = new Map<string, string>();
+  const initialsToFull = new Map<string, Set<string>>();
+
+  const registerFull = (fullName: string) => {
+    const cleanName = normalizeFacultyTitle(fullName);
+    if (!isFullFacultyName(cleanName)) return;
+    for (const init of getInitialVariants(cleanName)) {
+      const set = initialsToFull.get(init) ?? new Set<string>();
+      set.add(cleanName);
+      initialsToFull.set(init, set);
+    }
+  };
+
+  for (const slot of [...snapshot.weeklyRoutine, ...snapshot.dailyRoutine]) {
+    if (!slot.subjectShort || !slot.faculty) continue;
+    const code = slot.subjectShort.trim().toUpperCase();
+    const chosen = chooseRicherFaculty(byShort.get(code), slot.faculty);
+    if (chosen) {
+      byShort.set(code, chosen);
+      registerFull(chosen);
+    }
+  }
+
+  if (snapshot.mentor?.name) {
+    registerFull(snapshot.mentor.name);
+  }
+
+  return { byShort, initialsToFull };
+}
+
+/**
+ * Resolves full faculty name from direct subject lookup, Lab/Theory paired code,
+ * or unambiguous faculty initials match.
+ */
+export function resolveFacultyName(
+  shortCode: string,
+  fallbackInitials: string,
+  directory: FacultyDirectory,
+): string {
+  const code = shortCode.trim().toUpperCase();
+  const direct = directory.byShort.get(code);
+  if (direct && isFullFacultyName(direct)) return direct;
+
+  const initKey = fallbackInitials.replace(/[^A-Za-z]/g, '').toUpperCase();
+
+  // Check Theory/Lab pair (e.g. APPL <-> APP, FAIL <-> FAI) when initials match or fallback is empty
+  const pairedCode = code.endsWith('L') ? code.slice(0, -1) : `${code}L`;
+  const paired = directory.byShort.get(pairedCode);
+  if (paired && isFullFacultyName(paired)) {
+    const pairedInits = getInitialVariants(paired);
+    if (!initKey || pairedInits.includes(initKey)) {
+      return paired;
+    }
+  }
+
+  // Resolve unambiguous initials from other slots in the student's schedule
+  if (initKey) {
+    const matches = directory.initialsToFull.get(initKey);
+    if (matches && matches.size === 1) {
+      return Array.from(matches)[0];
+    }
+  }
+
+  return direct || fallbackInitials.trim() || 'Faculty';
+}
+
+/**
+ * Reconciles date-wise lecture logs + ChartData + AcademicHub + Routine metadata
+ * into exact per-subject Present/Absent/Total counts and daily cumulative trend.
+ */
+export function deriveSubjectsAndTrend(snapshot: PortalSnapshot): {
+  subjects: SubjectAttendance[];
+  trend: TrendPoint[];
+  overallPresent: number;
+  overallTotal: number;
+} {
+  const counts = new Map<string, { present: number; absent: number; faculty: string; type: 'Theory' | 'Lab' | 'Workshop' }>();
+
+  const sortedDates = Object.keys(snapshot.dateLogs).sort();
+  let cumPresent = 0;
+  let cumTotal = 0;
+  const trend: TrendPoint[] = [];
+
+  for (const dateIso of sortedDates) {
+    const entries = snapshot.dateLogs[dateIso] || [];
+    if (!entries.length) continue;
+
+    for (const entry of entries) {
+      const code = entry.subjectShort.trim().toUpperCase();
+      if (!code) continue;
+      const cur = counts.get(code) || {
+        present: 0,
+        absent: 0,
+        faculty: entry.facultyInitials,
+        type: entry.lectureType === 'L' ? 'Lab' : entry.lectureType === 'W' ? 'Workshop' : 'Theory',
+      };
+      if (entry.status === 'Present') {
+        cur.present += 1;
+        cumPresent += 1;
+      } else {
+        cur.absent += 1;
+      }
+      cumTotal += 1;
+      if (!cur.faculty && entry.facultyInitials) cur.faculty = entry.facultyInitials;
+      counts.set(code, cur);
+    }
+
+    const [, mm, dd] = dateIso.split('-').map(Number);
+    trend.push({
+      dateIso,
+      label: `${String(dd || 1).padStart(2, '0')}/${String(mm || 1).padStart(2, '0')}`,
+      pct: cumTotal > 0 ? Number(((cumPresent / cumTotal) * 100).toFixed(2)) : 0,
+      present: cumPresent,
+      total: cumTotal,
+    });
+  }
+
+  const facultyDir = buildFacultyDirectory(snapshot);
+
+  // Build academic lookup
+  const academicByShort = new Map(
+    snapshot.academic.subjects.map((s) => [s.shortCode.toUpperCase(), s])
+  );
+
+  // Build ChartData lookup
+  const chartSubjects = snapshot.chartData.subjects || [];
+  const chartPctMap = new Map<string, { pct: number; type: 'Theory' | 'Lab' | 'Workshop' }>();
+  chartSubjects.forEach((code, idx) => {
+    const lab = snapshot.chartData.lab[idx] || 0;
+    const theory = snapshot.chartData.theory[idx] || 0;
+    const workshop = snapshot.chartData.workshop[idx] || 0;
+    const type: 'Theory' | 'Lab' | 'Workshop' = lab > 0 ? 'Lab' : workshop > 0 ? 'Workshop' : 'Theory';
+    chartPctMap.set(code.toUpperCase(), { pct: Math.max(lab, theory, workshop), type });
+  });
+
+  const allCodes = new Set<string>([
+    ...chartSubjects.map((s) => s.toUpperCase()),
+    ...counts.keys(),
+  ]);
+
+  const subjects: SubjectAttendance[] = [];
+  for (const code of allCodes) {
+    const logStat = counts.get(code);
+    const chart = chartPctMap.get(code);
+    const acad = academicByShort.get(code);
+    const present = logStat?.present ?? 0;
+    const absent = logStat?.absent ?? 0;
+    const total = present + absent;
+    const portalPct =
+      chart?.pct ?? (total > 0 ? Number(((present / total) * 100).toFixed(2)) : 0);
+
+    subjects.push({
+      shortCode: code,
+      courseCode: acad?.courseCode || code,
+      fullName: acad?.fullName || code,
+      faculty: resolveFacultyName(code, logStat?.faculty || '', facultyDir),
+      type: chart?.type || logStat?.type || 'Theory',
+      present,
+      absent,
+      total,
+      portalPct,
+      syllabusPct: acad?.syllabusPct,
+      weeklyDays: acad?.weeklyDays,
+    });
+  }
+
+  return {
+    subjects,
+    trend,
+    overallPresent: cumPresent,
+    overallTotal: cumTotal,
+  };
+}
+
+export function computeExamStats(exams: ExamDateItem[], now = new Date()) {
+  const sorted = [...exams].sort((a, b) => a.isoDate.localeCompare(b.isoDate));
+  const todayIso = toLocalIsoDate(now);
+  const upcoming = sorted.filter((e) => e.isoDate >= todayIso);
+  const completedCount = sorted.length - upcoming.length;
+  const nextExam = upcoming[0] || null;
+
+  let daysUntilNext = 0;
+  if (nextExam) {
+    const diffMs = new Date(`${nextExam.isoDate}T09:30:00`).getTime() - now.getTime();
+    daysUntilNext = Math.max(0, Math.ceil(diffMs / 86400000));
+  }
+
+  const gaps: number[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const d1 = new Date(`${sorted[i - 1].isoDate}T00:00:00`).getTime();
+    const d2 = new Date(`${sorted[i].isoDate}T00:00:00`).getTime();
+    const gap = Math.max(0, Math.round((d2 - d1) / 86400000) - 1);
+    gaps.push(gap);
+  }
+
+  const periodDays =
+    sorted.length >= 2
+      ? Math.max(
+          1,
+          Math.round(
+            (new Date(`${sorted[sorted.length - 1].isoDate}T00:00:00`).getTime() -
+              new Date(`${sorted[0].isoDate}T00:00:00`).getTime()) /
+              86400000
+          ) + 1
+        )
+      : 0;
+
+  const avgGap = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : 0;
+
+  return { sorted, nextExam, daysUntilNext, completedCount, remainingCount: upcoming.length, periodDays, avgGap, gaps };
+}
+
+export function getNextRoutineSlot(slots: RoutineSlot[], now = new Date()): {
+  live: RoutineSlot | null;
+  next: RoutineSlot | null;
+  remaining: RoutineSlot[];
+} {
+  const curMins = now.getHours() * 60 + now.getMinutes();
+  const sorted = [...slots].sort((a, b) => a.startMins - b.startMins);
+  let live: RoutineSlot | null = null;
+  let next: RoutineSlot | null = null;
+  const remaining: RoutineSlot[] = [];
+
+  for (const s of sorted) {
+    if (s.startMins <= curMins && curMins < s.endMins) {
+      live = s;
+    } else if (s.startMins > curMins) {
+      if (!next) next = s;
+      remaining.push(s);
+    }
+  }
+  return { live, next, remaining };
+}

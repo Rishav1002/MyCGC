@@ -1,0 +1,34 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#171A24" />
+      <stop offset="100%" stop-color="#0B0D14" />
+    </linearGradient>
+    <linearGradient id="e" x1="10" y1="10" x2="30" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFC78A" />
+      <stop offset="100%" stop-color="#E57019" />
+    </linearGradient>
+    <linearGradient id="b" x1="30" y1="28" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6F8BFF" />
+      <stop offset="100%" stop-color="#2740B8" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" />
+  <g transform="translate(10 10) scale(0.6875)">
+    <rect x="10" y="10" width="21" height="44" rx="10" fill="url(#e)" />
+    <rect x="31" y="29" width="23" height="25" rx="9.5" fill="url(#b)" />
+    <rect
+      x="23"
+      y="10"
+      width="31"
+      height="25"
+      rx="10"
+      fill="rgba(255,255,255,0.28)"
+      stroke="rgba(255,255,255,0.72)"
+      stroke-width="1.6"
+    />
+    <circle cx="44.5" cy="19.5" r="4.2" fill="#4ADE80" />
+    <circle cx="44.5" cy="19.5" r="1.8" fill="#FFFFFF" fill-opacity="0.8" />
+  </g>
+</svg>
