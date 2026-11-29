@@ -10,6 +10,8 @@ import {
 import {
   buildFacultyDirectory,
   computeAttendanceStats,
+  countMissingDates,
+  normalizeLectureKind,
   resolveFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
@@ -27,6 +29,7 @@ interface AttendanceViewProps {
   trend: TrendPoint[];
   overallPresent: number;
   overallTotal: number;
+  historyComplete?: boolean;
   goalPct: number;
   semesterStart: string;
   isDark?: boolean;
@@ -43,13 +46,6 @@ interface MergedLectureRow {
   status: 'Present' | 'Absent' | 'Scheduled' | 'Unmarked';
 }
 
-function normLectureKind(raw: string): 'Lab' | 'Workshop' | 'Theory' {
-  const t = raw.trim().toLowerCase();
-  if (t === 'l' || t === 'p' || t.includes('lab') || t.includes('prac')) return 'Lab';
-  if (t === 'w' || t.includes('work')) return 'Workshop';
-  return 'Theory';
-}
-
 /**
  * Attendance View:
  * - Standing Overview (Attended, Missed, Held, Days X/Y)
@@ -63,6 +59,7 @@ export function AttendanceView({
   trend,
   overallPresent,
   overallTotal,
+  historyComplete,
   goalPct,
   semesterStart,
   isDark = false,
@@ -138,7 +135,7 @@ export function AttendanceView({
       const isP = log.status === 'Present' ? 1 : 0;
       p += isP;
       t += 1;
-      const key = `${log.subjectShort.trim().toUpperCase()}__${normLectureKind(log.lectureType)}`;
+      const key = `${log.subjectShort.trim().toUpperCase()}__${normalizeLectureKind(log.lectureType)}`;
       const cur = bySub.get(key) ?? { p: 0, t: 0 };
       cur.p += isP;
       cur.t += 1;
@@ -157,7 +154,9 @@ export function AttendanceView({
     });
   }, [dataSource, subjects, todayAdjustments]);
 
-  const fullHistorySynced = activeLogDates.length >= 10 && overallTotal > 0;
+  const fullHistorySynced =
+    historyComplete ??
+    (countMissingDates(snapshot.dateLogs, semesterStart, todayIso) === 0 && overallTotal > 0);
 
   const sourcePresent =
     dataSource === 'erp'
@@ -256,13 +255,13 @@ export function AttendanceView({
 
     routineForDay.forEach((slot, idx) => {
       const slotShort = slot.subjectShort.trim().toUpperCase();
-      const slotKind = normLectureKind(slot.lectureType);
+      const slotKind = normalizeLectureKind(slot.lectureType);
 
       let matchIdx = dayLogs.findIndex(
         (l, li) =>
           !usedLogIndices.has(li) &&
           l.subjectShort.trim().toUpperCase() === slotShort &&
-          normLectureKind(l.lectureType) === slotKind,
+          normalizeLectureKind(l.lectureType) === slotKind,
       );
       if (matchIdx === -1) {
         matchIdx = dayLogs.findIndex(
@@ -420,7 +419,7 @@ export function AttendanceView({
           <div className="spine-inset p-3.5 text-center border border-[var(--border-rule)]">
             <div className="text-[11px] font-medium text-[var(--text-mute)]">Attended</div>
             <div className="mt-1 text-xl font-bold font-display tnum" style={{ color: 'var(--status-safe)' }}>
-              {fullHistorySynced || effectiveTotal > 0 ? (
+              {fullHistorySynced || simTotals.active ? (
                 <CountUp value={effectivePresent} replayKey={animateKey} />
               ) : (
                 '—'
@@ -430,7 +429,7 @@ export function AttendanceView({
           <div className="spine-inset p-3.5 text-center border border-[var(--border-rule)]">
             <div className="text-[11px] font-medium text-[var(--text-mute)]">Missed</div>
             <div className="mt-1 text-xl font-bold font-display tnum" style={{ color: 'var(--status-risk)' }}>
-              {fullHistorySynced || effectiveTotal > 0 ? (
+              {fullHistorySynced || simTotals.active ? (
                 <CountUp
                   value={Math.max(0, effectiveTotal - effectivePresent)}
                   replayKey={animateKey}
@@ -443,7 +442,7 @@ export function AttendanceView({
           <div className="spine-inset p-3.5 text-center border border-[var(--border-rule)]">
             <div className="text-[11px] font-medium text-[var(--text-mute)]">Held</div>
             <div className="mt-1 text-xl font-bold font-display tnum text-[var(--text-ink)]">
-              {fullHistorySynced || effectiveTotal > 0 ? (
+              {fullHistorySynced || simTotals.active ? (
                 <CountUp value={effectiveTotal} replayKey={animateKey} />
               ) : (
                 '—'

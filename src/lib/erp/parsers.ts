@@ -180,6 +180,12 @@ export function parseAttendancePage(html: string, fallbackTodayIso: string) {
   return { overallPortalPct, todayIso, todayLectures, yestIso, yesterdayLectures };
 }
 
+export function isValidAttendancePageHtml(html: string): boolean {
+  if (!html) return false;
+  const $ = cheerio.load(html);
+  return $('.aten-yes-tdy .col-md-4').length > 0;
+}
+
 export function parseDateWiseAttendanceCol(html: string, dateIso: string, dateLabel: string): LectureLogEntry[] {
   const $ = cheerio.load(html);
   const cols = $('.aten-yes-tdy .col-md-4');

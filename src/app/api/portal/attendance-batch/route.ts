@@ -1,9 +1,17 @@
 import { NextResponse } from 'next/server';
-import { ErpError, extractHiddenInputs, fetchWithJar, loginToCgcPortal } from '@/lib/erp/client';
+import {
+  ErpError,
+  extractHiddenInputs,
+  fetchWithJar,
+  isErpAuthRedirect,
+  loginToCgcPortal,
+} from '@/lib/erp/client';
 import { NO_STORE_HEADERS, resolvePortalCredentials } from '@/lib/erp/session';
-import { parseDateWiseAttendanceCol } from '@/lib/erp/parsers';
+import { isValidAttendancePageHtml, parseDateWiseAttendanceCol } from '@/lib/erp/parsers';
 import { formatDateMomentLl } from '@/lib/attendance-math';
 import type { LectureLogEntry } from '@/types/portal';
+
+export const maxDuration = 60;
 
 const ATTENDANCE_URL = 'https://student.cgc.ac.in/Attendance.aspx';
 
@@ -28,18 +36,28 @@ export async function POST(req: Request) {
       );
     }
     if (!dates.length) {
-      return NextResponse.json({ logs: {} }, { headers: NO_STORE_HEADERS });
+      return NextResponse.json({ logs: {}, failedDates: [] }, { headers: NO_STORE_HEADERS });
     }
 
     const { jar } = await loginToCgcPortal(creds.username, creds.password);
     const attGet = await fetchWithJar(jar, ATTENDANCE_URL, {
       headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
     });
+    if (isErpAuthRedirect(attGet) || !isValidAttendancePageHtml(attGet.text)) {
+      throw new ErpError('Could not initialize CGC attendance session. Please retry.', 502);
+    }
+
     let currentInputs = extractHiddenInputs(attGet.text);
+    if (!currentInputs['__VIEWSTATE']) {
+      throw new ErpError('ERP ViewState missing on Attendance page. Please retry.', 502);
+    }
 
     const logs: Record<string, LectureLogEntry[]> = {};
+    const failedDates: string[] = [];
+
     // Chain ASP.NET ViewState sequentially so Session state never collides or returns stale days
-    for (const dateIso of dates) {
+    for (let idx = 0; idx < dates.length; idx++) {
+      const dateIso = dates[idx];
       const llLabel = formatDateMomentLl(dateIso);
       const form = new URLSearchParams();
       form.set('__EVENTTARGET', '');
@@ -61,17 +79,31 @@ export async function POST(req: Request) {
           Referer: ATTENDANCE_URL,
         },
         body: form.toString(),
-      });
+      }).catch(() => null);
+
+      if (!res || isErpAuthRedirect(res)) {
+        failedDates.push(...dates.slice(idx));
+        break;
+      }
 
       const nextInputs = extractHiddenInputs(res.text);
+      if (!isValidAttendancePageHtml(res.text)) {
+        failedDates.push(dateIso);
+        if (nextInputs['__VIEWSTATE']) {
+          currentInputs = nextInputs;
+          continue;
+        }
+        failedDates.push(...dates.slice(idx + 1));
+        break;
+      }
+
       if (nextInputs['__VIEWSTATE']) {
         currentInputs = nextInputs;
       }
-      const entries = parseDateWiseAttendanceCol(res.text, dateIso, llLabel);
-      logs[dateIso] = entries;
+      logs[dateIso] = parseDateWiseAttendanceCol(res.text, dateIso, llLabel);
     }
 
-    return NextResponse.json({ logs }, { headers: NO_STORE_HEADERS });
+    return NextResponse.json({ logs, failedDates }, { headers: NO_STORE_HEADERS });
   } catch (err) {
     if (err instanceof ErpError) {
       return NextResponse.json(

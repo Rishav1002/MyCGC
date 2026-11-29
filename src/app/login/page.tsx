@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react';
 import { MyCgcLogo } from '@/components/Logo';
+import { applyDocumentTheme } from '@/lib/theme';
 import {
   loadCachedSnapshot,
   loadRememberedStudentId,
@@ -68,8 +69,7 @@ export default function ErpLoginPage() {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'auto' && mq.matches);
-      document.documentElement.classList.remove('dark', 'light');
-      document.documentElement.classList.add(dark ? 'dark' : 'light');
+      applyDocumentTheme(dark);
     };
     apply();
     mq.addEventListener('change', apply);
@@ -129,8 +129,13 @@ export default function ErpLoginPage() {
   };
 
   return (
-    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-[var(--bg-ground)]">
-      <div className="mx-auto w-full max-w-md flex items-center justify-between gap-3">
+    <div className="min-h-dvh relative flex flex-col justify-between px-4 sm:px-6 login-safe-frame bg-[var(--bg-ground)]">
+      {/* Uniform Minimal Dotted-Square Pattern */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
+        <div className="tab-pattern-overlay" />
+      </div>
+
+      <div className="relative z-10 mx-auto w-full max-w-md flex items-center justify-between gap-3">
         <div className="inline-flex items-center gap-2.5">
           <MyCgcLogo size={32} />
           <span className="font-display text-base tracking-tight text-[var(--text-ink)]">
@@ -156,7 +161,7 @@ export default function ErpLoginPage() {
         </button>
       </div>
 
-      <main className="mx-auto w-full max-w-md my-auto py-8">
+      <main className="relative z-10 mx-auto w-full max-w-md my-auto py-8">
         <div className="spine-card p-6 sm:p-8 space-y-6">
           <div className="flex items-center gap-3.5">
             <MyCgcLogo size={52} />
@@ -281,7 +286,7 @@ export default function ErpLoginPage() {
         </div>
       </main>
 
-      <footer className="mx-auto w-full max-w-md text-center text-xs text-[var(--text-mute)]">
+      <footer className="relative z-10 mx-auto w-full max-w-md text-center text-xs text-[var(--text-mute)]">
         <span className="font-display">
           <strong className="font-extrabold text-[var(--text-secondary)]">My</strong>{' '}
           <span className="font-semibold opacity-75">CGC</span>

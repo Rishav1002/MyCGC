@@ -205,6 +205,36 @@ h1, h2, h3, .font-display {
   box-shadow: var(--topbar-shadow);
 }
 
+/* Safe-area clearance for Safari & iOS Home Screen Web App */
+.pwa-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.login-safe-frame {
+  padding-top: max(1.25rem, env(safe-area-inset-top, 0px));
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* When launched as an iOS standalone web app with non-zero top inset (e.g., cached black-translucent
+   or edge-to-edge Liquid Glass status bar), keep top bar opaque and clear the native top blur band. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    .pwa-safe-top {
+      padding-top: calc(env(safe-area-inset-top, 0px) * 1.9);
+    }
+
+    .login-safe-frame {
+      padding-top: max(1.25rem, calc(env(safe-area-inset-top, 0px) * 1.9));
+    }
+
+    .glass-topbar {
+      background: var(--bg-paper-solid);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  }
+}
+
 /* Smoked Liquid-Glass Dark Hero / Sync Cards */
 .glass-dark-card {
   background: rgba(16, 20, 30, 0.92);

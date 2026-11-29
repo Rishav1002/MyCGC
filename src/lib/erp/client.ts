@@ -88,7 +88,7 @@ export async function fetchWithJar(
     if (cookieHeader) headers.set('Cookie', cookieHeader);
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 11000);
+    const timer = setTimeout(() => controller.abort(), 13000);
 
     let res: Response;
     try {
@@ -143,6 +143,17 @@ export async function fetchWithJar(
   }
 
   throw new ErpError('Too many redirects from CGC portal', 502);
+}
+
+export function isErpAuthRedirect(res: { status: number; url: string; text: string }): boolean {
+  if (res.status >= 400) return true;
+  try {
+    const host = new URL(res.url).hostname.toLowerCase();
+    if (host === 'login.cgc.ac.in') return true;
+  } catch {
+    return true;
+  }
+  return res.text.includes('id="txtuser"') && res.text.includes('id="txtpass"');
 }
 
 export function extractHiddenInputs(html: string): Record<string, string> {

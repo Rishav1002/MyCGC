@@ -1,5 +1,11 @@
 import { NextResponse } from 'next/server';
-import { ErpError, extractHiddenInputs, fetchWithJar, loginToCgcPortal } from '@/lib/erp/client';
+import {
+  ErpError,
+  extractHiddenInputs,
+  fetchWithJar,
+  isErpAuthRedirect,
+  loginToCgcPortal,
+} from '@/lib/erp/client';
 import {
   attachSessionCookie,
   NO_STORE_HEADERS,
@@ -7,6 +13,7 @@ import {
   sealCredentials,
 } from '@/lib/erp/session';
 import {
+  isValidAttendancePageHtml,
   parseAcademicHome,
   parseAttendancePage,
   parseChartData,
@@ -24,10 +31,28 @@ import {
   parseSubjectDetailsPage,
   parseWeeklyTimeTable,
 } from '@/lib/erp/parsers';
-import { toLocalIsoDate } from '@/lib/attendance-math';
-import type { AssignmentItem, EContentItem, LectureLogEntry, PortalSnapshot, SyllabusItem } from '@/types/portal';
+import { getIstNowParts } from '@/lib/attendance-math';
+import type {
+  AssignmentItem,
+  EContentItem,
+  LectureLogEntry,
+  PortalSnapshot,
+  SyllabusItem,
+  SyncModuleStatus,
+} from '@/types/portal';
+
+export const maxDuration = 60;
 
 const BASE = 'https://student.cgc.ac.in';
+
+function okHtmlRes<T extends { status: number; url: string; text: string }>(res: T | null): T | null {
+  return res && !isErpAuthRedirect(res) ? res : null;
+}
+
+function okJsonRes<T extends { status: number; url: string; text: string }>(res: T | null): T | null {
+  if (!res || isErpAuthRedirect(res)) return null;
+  return !res.text.trim().startsWith('<') ? res : null;
+}
 
 export async function POST(req: Request) {
   try {
@@ -57,6 +82,9 @@ export async function POST(req: Request) {
     const dashRes = await fetchWithJar(jar, landingUrl.includes('Dashboard') ? landingUrl : `${BASE}/Dashboard.aspx`, {
       headers: { Referer: 'https://login.cgc.ac.in/' },
     });
+    if (isErpAuthRedirect(dashRes)) {
+      throw new ErpError('CGC ERP dashboard did not load cleanly. Please retry.', 502);
+    }
 
     const dash = parseDashboard(dashRes.text);
 
@@ -99,8 +127,25 @@ export async function POST(req: Request) {
       fetchWithJar(jar, `${BASE}/Econtent.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
     ]);
 
+    if (isErpAuthRedirect(attRes) || !isValidAttendancePageHtml(attRes.text)) {
+      throw new ErpError('CGC ERP attendance page could not be verified. Please retry.', 502);
+    }
+
+    const validSpiRes = okJsonRes(spiRes);
+    const validChartRes = okJsonRes(chartRes);
+    const validWeekTtRes = okHtmlRes(weekTtRes);
+    const validDailyTtRes = okHtmlRes(dailyTtRes);
+    const validProfileRes = okHtmlRes(profileRes);
+    const validFeesPendingRes = okHtmlRes(feesPendingRes);
+    const validResultsRes = okHtmlRes(resultsRes);
+    const validExamRes = okHtmlRes(examRes);
+    const validNoticesRes = okHtmlRes(noticesRes);
+    const validHolidaysRes = okHtmlRes(holidaysRes);
+    const validAcademicRes = okHtmlRes(academicRes);
+    const validEcontentRes = okHtmlRes(econtentRes);
+
     // Paid Fees requires postback from PrintFeesReceipt.aspx __VIEWSTATE
-    const feeInputs = feesPendingRes ? extractHiddenInputs(feesPendingRes.text) : {};
+    const feeInputs = validFeesPendingRes ? extractHiddenInputs(validFeesPendingRes.text) : {};
     const feeForm = new URLSearchParams();
     feeForm.set('__EVENTTARGET', 'ctl00$ContentPlaceHolder1$rbFees$1');
     feeForm.set('__EVENTARGUMENT', '');
@@ -110,7 +155,7 @@ export async function POST(req: Request) {
     feeForm.set('__EVENTVALIDATION', feeInputs['__EVENTVALIDATION'] || '');
     feeForm.set('ctl00$ContentPlaceHolder1$rbFees', 'R');
 
-    const feesPaidPromise = feesPendingRes
+    const feesPaidPromise = validFeesPendingRes
       ? fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: `${BASE}/PrintFeesReceipt.aspx` },
@@ -139,18 +184,20 @@ export async function POST(req: Request) {
             .catch(() => null)
         : Promise.resolve(photoDataUrl);
 
-    const [feesPaidRes, resolvedPhoto] = await Promise.all([feesPaidPromise, photoPromise]);
+    const [feesPaidRawRes, resolvedPhoto] = await Promise.all([feesPaidPromise, photoPromise]);
+    const validFeesPaidRes = okHtmlRes(feesPaidRawRes);
     photoDataUrl = resolvedPhoto;
 
-    const todayIso = toLocalIsoDate(new Date());
+    const istNow = getIstNowParts();
+    const todayIso = istNow.isoDate;
     const attParsed = parseAttendancePage(attRes.text, todayIso);
-    const chartData = chartRes ? parseChartData(chartRes.text) : { subjects: [], lab: [], theory: [], workshop: [] };
-    const weeklyRoutine = weekTtRes ? parseWeeklyTimeTable(weekTtRes.text) : [];
-    const now = new Date();
-    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const dailyRoutine = dailyTtRes ? parseDailyTimeTable(dailyTtRes.text, now.getDay(), dayNames[now.getDay()]) : [];
-    const profileParsed = profileRes
-      ? parseProfile(profileRes.text)
+    const chartData = validChartRes ? parseChartData(validChartRes.text) : { subjects: [], lab: [], theory: [], workshop: [] };
+    const weeklyRoutine = validWeekTtRes ? parseWeeklyTimeTable(validWeekTtRes.text) : [];
+    const dailyRoutine = validDailyTtRes
+      ? parseDailyTimeTable(validDailyTtRes.text, istNow.dayIndex, istNow.dayName)
+      : [];
+    const profileParsed = validProfileRes
+      ? parseProfile(validProfileRes.text)
       : {
           profile: { academic: {}, personal: {}, contact: {} },
           studentId: username,
@@ -161,34 +208,41 @@ export async function POST(req: Request) {
           semester: '',
           academicYear: '',
         };
-    const pendingFees = feesPendingRes ? parseFeesPending(feesPendingRes.text) : [];
-    const paidFees = feesPaidRes ? parseFeesPaid(feesPaidRes.text) : [];
-    const results = resultsRes ? parseResults(resultsRes.text) : [];
-    const examsRaw = examRes ? parseExamDatesheet(examRes.text) : [];
-    const academic = academicRes
-      ? parseAcademicHome(academicRes.text)
+    const pendingFees = validFeesPendingRes ? parseFeesPending(validFeesPendingRes.text) : [];
+    const paidFees = validFeesPaidRes ? parseFeesPaid(validFeesPaidRes.text) : [];
+    const results = validResultsRes ? parseResults(validResultsRes.text) : [];
+    const examsRaw = validExamRes ? parseExamDatesheet(validExamRes.text) : [];
+    const academic = validAcademicRes
+      ? parseAcademicHome(validAcademicRes.text)
       : { totalAssignments: 0, submittedAssignments: 0, subjects: [], recentContent: [], assignments: [], syllabi: [] };
-    const econtentNotes = econtentRes ? parseEcontentPage(econtentRes.text) : [];
+    const econtentNotes = validEcontentRes ? parseEcontentPage(validEcontentRes.text) : [];
 
-    // Fetch per-subject details with a soft 6.5s time budget so Vercel never times out on slow ERP calls
+    // Soft per-subject 6.5s timeout so one slow subject never discards other completed subjects
     const detailTargets = academic.subjects
       .filter((s) => s.detailUrl && s.detailUrl !== '#')
       .slice(0, 12);
 
-    const subjectDetailResults = detailTargets.length
-      ? await Promise.race([
-          Promise.all(
-            detailTargets.map((sub) =>
+    const detailSettled = detailTargets.length
+      ? await Promise.allSettled(
+          detailTargets.map((sub) =>
+            Promise.race([
               fetchWithJar(jar, sub.detailUrl, {
                 headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
               })
-                .then((r) => parseSubjectDetailsPage(r.text, sub.shortCode))
+                .then((r) =>
+                  isErpAuthRedirect(r) ? null : parseSubjectDetailsPage(r.text, sub.shortCode),
+                )
                 .catch(() => null),
-            ),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
+            ]),
           ),
-          new Promise<null[]>((resolve) => setTimeout(() => resolve([]), 6500)),
-        ])
+        )
       : [];
+
+    const subjectDetailResults = detailSettled.map((r) =>
+      r.status === 'fulfilled' ? r.value : null,
+    );
+    const settledDetailsCount = subjectDetailResults.filter(Boolean).length;
 
     const allNotes: EContentItem[] = [...dash.recentContent, ...econtentNotes];
     const allAssignments: AssignmentItem[] = [];
@@ -229,7 +283,7 @@ export async function POST(req: Request) {
       subjectName: nameByShort.get(slot.subjectShort.toUpperCase()) || slot.subjectName,
       room:
         slot.room ||
-        (slot.dayIndex === now.getDay()
+        (slot.dayIndex === istNow.dayIndex
           ? dailyByKey.get(`${slot.subjectShort.toUpperCase()}|${slot.startMins}`) || ''
           : ''),
     }));
@@ -244,7 +298,21 @@ export async function POST(req: Request) {
       dateLogs[attParsed.yestIso] = attParsed.yesterdayLectures;
     }
 
-    const cgpaParsed = spiRes ? parseSpiCpi(spiRes.text) : 'N/A';
+    const cgpaParsed = validSpiRes ? parseSpiCpi(validSpiRes.text) : 'N/A';
+    const moduleStatus: SyncModuleStatus = {
+      chartData: Boolean(validChartRes),
+      weeklyRoutine: Boolean(validWeekTtRes),
+      dailyRoutine: Boolean(validDailyTtRes),
+      profile: Boolean(validProfileRes),
+      fees: Boolean(validFeesPendingRes && validFeesPaidRes),
+      results: Boolean(validResultsRes),
+      exams: Boolean(validExamRes),
+      notices: Boolean(validNoticesRes),
+      holidays: Boolean(validHolidaysRes),
+      academic: Boolean(validAcademicRes),
+      subjectDetails: detailTargets.length === 0 || settledDetailsCount === detailTargets.length,
+    };
+
     const snapshot: PortalSnapshot = {
       mode: 'live',
       syncedAt: new Date().toISOString(),
@@ -276,14 +344,14 @@ export async function POST(req: Request) {
       results,
       fees: [...pendingFees, ...paidFees],
       events: dash.events,
-      notices: noticesRes ? parseNotices(noticesRes.text) : [],
-      holidays: holidaysRes ? parseHolidays(holidaysRes.text) : [],
+      notices: validNoticesRes ? parseNotices(validNoticesRes.text) : [],
+      holidays: validHolidaysRes ? parseHolidays(validHolidaysRes.text) : [],
       academic,
     };
 
     const sessionToken = explicitLogin ? sealCredentials(creds) : undefined;
     const res = NextResponse.json(
-      { snapshot, ...(sessionToken ? { sessionToken } : {}) },
+      { snapshot, moduleStatus, ...(sessionToken ? { sessionToken } : {}) },
       { headers: NO_STORE_HEADERS },
     );
     if (explicitLogin) {

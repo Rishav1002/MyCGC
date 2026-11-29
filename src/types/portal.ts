@@ -237,3 +237,17 @@ export interface UserSettings {
   autoRefreshOnOpen: boolean;
   semesterStart: string;
 }
+
+export interface SyncModuleStatus {
+  chartData: boolean;
+  weeklyRoutine: boolean;
+  dailyRoutine: boolean;
+  profile: boolean;
+  fees: boolean;
+  results: boolean;
+  exams: boolean;
+  notices: boolean;
+  holidays: boolean;
+  academic: boolean;
+  subjectDetails: boolean;
+}

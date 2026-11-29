@@ -9,6 +9,50 @@ import type {
 } from '@/types/portal';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+export function normalizeLectureKind(raw: string): 'Lab' | 'Workshop' | 'Theory' {
+  const t = raw.trim().toLowerCase();
+  if (t === 'l' || t === 'p' || t.includes('lab') || t.includes('prac')) return 'Lab';
+  if (t === 'w' || t.includes('work')) return 'Workshop';
+  return 'Theory';
+}
+
+/**
+ * Returns wall-clock date parts in Asia/Kolkata (IST, UTC+05:30)
+ * regardless of serverless host timezone.
+ */
+export function getIstNowParts(now: Date = new Date()): {
+  isoDate: string;
+  dayIndex: number;
+  dayName: string;
+} {
+  const ist = new Date(now.getTime() + 330 * 60 * 1000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(ist.getUTCDate()).padStart(2, '0');
+  const dayIndex = ist.getUTCDay();
+  return {
+    isoDate: `${y}-${m}-${day}`,
+    dayIndex,
+    dayName: DAY_NAMES[dayIndex] ?? 'Sunday',
+  };
+}
+
+/** Counts dates in [semesterStart .. endIso] missing from dateLogs. */
+export function countMissingDates(
+  dateLogs: Record<string, LectureLogEntry[]>,
+  semesterStart: string,
+  endIso: string,
+): number {
+  const allDates = buildDateRangeIso(semesterStart, endIso);
+  if (!allDates.length) return 0;
+  let missing = 0;
+  for (const d of allDates) {
+    if (!(d in dateLogs)) missing += 1;
+  }
+  return missing;
+}
 
 export interface AttendanceStats {
   pct: number;
@@ -274,7 +318,7 @@ export function deriveSubjectsAndTrend(snapshot: PortalSnapshot): {
         present: 0,
         absent: 0,
         faculty: entry.facultyInitials,
-        type: entry.lectureType === 'L' ? 'Lab' : entry.lectureType === 'W' ? 'Workshop' : 'Theory',
+        type: normalizeLectureKind(entry.lectureType),
       };
       if (entry.status === 'Present') {
         cur.present += 1;
@@ -311,8 +355,16 @@ export function deriveSubjectsAndTrend(snapshot: PortalSnapshot): {
     const lab = snapshot.chartData.lab[idx] || 0;
     const theory = snapshot.chartData.theory[idx] || 0;
     const workshop = snapshot.chartData.workshop[idx] || 0;
-    const type: 'Theory' | 'Lab' | 'Workshop' = lab > 0 ? 'Lab' : workshop > 0 ? 'Workshop' : 'Theory';
-    chartPctMap.set(code.toUpperCase(), { pct: Math.max(lab, theory, workshop), type });
+    const upper = code.toUpperCase();
+    const type: 'Theory' | 'Lab' | 'Workshop' =
+      lab > 0
+        ? 'Lab'
+        : workshop > 0
+          ? 'Workshop'
+          : theory > 0
+            ? 'Theory'
+            : counts.get(upper)?.type || (upper.endsWith('L') ? 'Lab' : 'Theory');
+    chartPctMap.set(upper, { pct: Math.max(lab, theory, workshop), type });
   });
 
   const allCodes = new Set<string>([

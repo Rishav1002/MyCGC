@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   buildDateRangeIso,
+  countMissingDates,
   deriveSubjectsAndTrend,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
@@ -43,9 +44,10 @@ import {
   saveCachedSnapshot,
   saveSettings,
 } from '@/lib/storage';
+import { applyDocumentTheme } from '@/lib/theme';
 import { DashboardSkeleton } from '@/components/Skeletons';
 import { TodayView } from '@/components/TodayView';
-import type { NavPage, PortalSnapshot, UserSettings } from '@/types/portal';
+import type { NavPage, PortalSnapshot, SyncModuleStatus, UserSettings } from '@/types/portal';
 
 const AttendanceView = dynamic(
   () => import('@/components/AttendanceView').then((m) => m.AttendanceView),
@@ -107,6 +109,120 @@ const SUBPAGE_TITLES: Partial<Record<NavPage, string>> = {
   events: 'Events & Notices',
   settings: 'Settings',
 };
+
+const BATCH_CHUNK_SIZE = 5;
+
+function mergeSnapshotWithPrevious(
+  fresh: PortalSnapshot,
+  prev: PortalSnapshot | null,
+  status?: Partial<SyncModuleStatus>,
+): PortalSnapshot {
+  if (!prev) return fresh;
+
+  const preserve = (key: keyof SyncModuleStatus, hasPrev: boolean) =>
+    status?.[key] === false && hasPrev;
+
+  const academic = preserve('academic', prev.academic.subjects.length > 0)
+    ? prev.academic
+    : {
+        ...fresh.academic,
+        assignments:
+          status?.subjectDetails === false &&
+          !fresh.academic.assignments?.length &&
+          prev.academic.assignments?.length
+            ? prev.academic.assignments
+            : fresh.academic.assignments,
+        syllabi:
+          status?.subjectDetails === false &&
+          !fresh.academic.syllabi?.length &&
+          prev.academic.syllabi?.length
+            ? prev.academic.syllabi
+            : fresh.academic.syllabi,
+      };
+
+  const keepProfile = preserve('profile', Object.keys(prev.profile.academic).length > 0);
+
+  return {
+    ...fresh,
+    identity: {
+      ...fresh.identity,
+      name: fresh.identity.name || prev.identity.name,
+      rollNo: fresh.identity.rollNo || prev.identity.rollNo,
+      enrollmentNo: fresh.identity.enrollmentNo || prev.identity.enrollmentNo,
+      program: fresh.identity.program || prev.identity.program,
+      semester: keepProfile
+        ? prev.identity.semester || fresh.identity.semester
+        : fresh.identity.semester,
+      session: keepProfile
+        ? prev.identity.session || fresh.identity.session
+        : fresh.identity.session,
+      photoDataUrl: fresh.identity.photoDataUrl || prev.identity.photoDataUrl,
+    },
+    profile: keepProfile ? prev.profile : fresh.profile,
+    overallPortalPct:
+      fresh.overallPortalPct > 0 ? fresh.overallPortalPct : prev.overallPortalPct,
+    chartData: preserve('chartData', prev.chartData.subjects.length > 0)
+      ? prev.chartData
+      : fresh.chartData,
+    weeklyRoutine: preserve('weeklyRoutine', prev.weeklyRoutine.length > 0)
+      ? prev.weeklyRoutine
+      : fresh.weeklyRoutine,
+    dailyRoutine: preserve('dailyRoutine', prev.dailyRoutine.length > 0)
+      ? prev.dailyRoutine
+      : fresh.dailyRoutine,
+    fees: preserve('fees', prev.fees.length > 0) ? prev.fees : fresh.fees,
+    results: preserve('results', prev.results.length > 0) ? prev.results : fresh.results,
+    exams: preserve('exams', prev.exams.length > 0) ? prev.exams : fresh.exams,
+    notices: preserve('notices', prev.notices.length > 0) ? prev.notices : fresh.notices,
+    holidays: preserve('holidays', prev.holidays.length > 0) ? prev.holidays : fresh.holidays,
+    academic,
+    dateLogs: { ...prev.dateLogs, ...fresh.dateLogs },
+  };
+}
+
+async function fetchBatchChunkWithRetry(
+  dates: string[],
+  headers: Record<string, string>,
+): Promise<
+  | { status: 401 }
+  | { ok: true; logs: PortalSnapshot['dateLogs']; failedDates: string[] }
+  | { ok: false }
+> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 35000);
+    try {
+      const res = await fetch('/api/portal/attendance-batch', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ dates }),
+        signal: controller.signal,
+      });
+      if (res.status === 401) return { status: 401 };
+      if (res.ok) {
+        const payload = (await res.json()) as {
+          logs?: PortalSnapshot['dateLogs'];
+          failedDates?: string[];
+        };
+        return {
+          ok: true,
+          logs: payload.logs ?? {},
+          failedDates: Array.isArray(payload.failedDates) ? payload.failedDates : [],
+        };
+      }
+      if (res.status < 500) break;
+    } catch {
+      // Transient network error or timeout — retry once
+    } finally {
+      window.clearTimeout(timer);
+    }
+    if (attempt === 0) {
+      await new Promise((r) => window.setTimeout(r, 650));
+    }
+  }
+  return { ok: false };
+}
 
 function getDockIndex(page: NavPage): number {
   if (MORE_SUBPAGES.has(page) || page === 'more') return 4;
@@ -218,6 +334,7 @@ export function PortalShell() {
       try {
         const headers = await getPortalHeaders();
         let baseSnap = existingSnap ?? snapshot;
+        let moduleStatus: Partial<SyncModuleStatus> | undefined;
 
         if (!onlyHistoryIfEmpty || !baseSnap) {
           setSyncStage('Syncing ERP portal…');
@@ -240,64 +357,79 @@ export function PortalShell() {
           }
           const data = (await res.json()) as {
             snapshot?: PortalSnapshot;
+            moduleStatus?: Partial<SyncModuleStatus>;
             error?: string;
           };
           if (!res.ok || !data.snapshot) {
             throw new Error(data.error || 'Portal sync failed.');
           }
-          baseSnap = data.snapshot;
+          moduleStatus = data.moduleStatus;
+          baseSnap = mergeSnapshotWithPrevious(data.snapshot, baseSnap ?? null, moduleStatus);
           setSnapshot(baseSnap);
           await saveCachedSnapshot(baseSnap);
         }
 
-        const allDates = buildDateRangeIso(semesterStart, toLocalIsoDate());
-        const existingLogs = forceRebuild
-          ? baseSnap.dateLogs
-          : { ...(await loadCachedDateLogs()), ...baseSnap.dateLogs };
+        const todayIso = toLocalIsoDate();
+        const allDates = buildDateRangeIso(semesterStart, todayIso);
+        const cachedLogs = await loadCachedDateLogs();
+        const existingLogs = { ...cachedLogs, ...baseSnap.dateLogs };
 
-        // Sync newest dates first so recent attendance appears immediately even if interrupted on iOS
+        // Sync newest dates first; keep existing cache intact so interrupted rebuilds never erase history
         const targetDates = (
           forceRebuild ? allDates : allDates.filter((d) => !(d in existingLogs))
         ).reverse();
 
-        const accumulated: PortalSnapshot['dateLogs'] = forceRebuild
-          ? { ...baseSnap.dateLogs }
-          : { ...existingLogs };
+        const accumulated: PortalSnapshot['dateLogs'] = { ...existingLogs };
+        const failedDateSet = new Set<string>();
+        let sessionDropped = false;
 
-        if (targetDates.length > 0) {
-          setSyncStage('Syncing lecture history…');
-          setBatchProgress({ done: 0, total: targetDates.length });
+        const runChunks = async (datesToFetch: string[], trackProgress: boolean) => {
+          for (let i = 0; i < datesToFetch.length; i += BATCH_CHUNK_SIZE) {
+            const chunk = datesToFetch.slice(i, i + BATCH_CHUNK_SIZE);
+            const result = await fetchBatchChunkWithRetry(chunk, headers);
 
-          for (let i = 0; i < targetDates.length; i += 8) {
-            const chunk = targetDates.slice(i, i + 8);
-            const batchRes = await fetch('/api/portal/attendance-batch', {
-              method: 'POST',
-              credentials: 'same-origin',
-              headers,
-              body: JSON.stringify({ dates: chunk }),
-            }).catch(() => null);
-
-            if (!batchRes) break;
-            if (batchRes.status === 401) {
+            if ('status' in result) {
+              sessionDropped = true;
               setSessionExpiredBanner(true);
               setSyncBannerError('Session expired. Sign in again to sync remaining lecture history.');
-              break;
+              return;
             }
-            if (!batchRes.ok) break;
-            const payload = (await batchRes.json()) as {
-              logs?: PortalSnapshot['dateLogs'];
-            };
-            if (payload.logs) {
-              Object.assign(accumulated, payload.logs);
+            if (trackProgress) {
+              setBatchProgress({
+                done: Math.min(datesToFetch.length, i + chunk.length),
+                total: datesToFetch.length,
+              });
+            }
+            if (!result.ok) {
+              for (const d of chunk) failedDateSet.add(d);
+              continue;
+            }
+
+            for (const d of result.failedDates) {
+              failedDateSet.add(d);
+            }
+            for (const d of Object.keys(result.logs)) {
+              failedDateSet.delete(d);
+            }
+
+            if (Object.keys(result.logs).length > 0) {
+              Object.assign(accumulated, result.logs);
               await saveCachedDateLogs(accumulated);
               setSnapshot((prev) =>
                 prev ? { ...prev, dateLogs: { ...accumulated } } : prev,
               );
             }
-            setBatchProgress({
-              done: Math.min(targetDates.length, i + chunk.length),
-              total: targetDates.length,
-            });
+          }
+        };
+
+        if (targetDates.length > 0) {
+          setSyncStage('Syncing lecture history…');
+          setBatchProgress({ done: 0, total: targetDates.length });
+          await runChunks(targetDates, true);
+
+          if (!sessionDropped && failedDateSet.size > 0 && failedDateSet.size <= 20) {
+            setSyncStage('Retrying missed dates…');
+            await runChunks(Array.from(failedDateSet), false);
           }
         }
 
@@ -309,8 +441,20 @@ export function PortalShell() {
         setSnapshot(completedSnap);
         await saveCachedSnapshot(completedSnap);
         triggerEntranceReplay(activePageRef.current);
-        setSyncToast('Synced');
-        window.setTimeout(() => setSyncToast(null), 2600);
+
+        const remainingMissing = countMissingDates(accumulated, semesterStart, todayIso);
+        const hasPartialModules = moduleStatus
+          ? Object.values(moduleStatus).some((ok) => ok === false)
+          : false;
+
+        if (!sessionDropped && (failedDateSet.size > 0 || remainingMissing > 0 || hasPartialModules)) {
+          setSyncBannerError(
+            'Slow connection interrupted part of the sync. Cached history was kept — tap Retry on a stable connection.',
+          );
+        } else if (!sessionDropped) {
+          setSyncToast('Synced');
+          window.setTimeout(() => setSyncToast(null), 2600);
+        }
       } catch (err) {
         setSyncBannerError(
           err instanceof Error
@@ -344,12 +488,13 @@ export function PortalShell() {
         if (!res.ok) return;
         const payload = (await res.json()) as {
           logs?: PortalSnapshot['dateLogs'];
+          failedDates?: string[];
         };
-        if (payload.logs) {
-          const updatedLogs = { ...(snapshot?.dateLogs ?? {}), ...payload.logs };
-          await saveCachedDateLogs(updatedLogs);
+        if (payload.logs && !payload.failedDates?.includes(dateIso) && dateIso in payload.logs) {
           setSnapshot((prev) => {
             if (!prev) return prev;
+            const updatedLogs = { ...prev.dateLogs, ...payload.logs };
+            void saveCachedDateLogs(updatedLogs);
             const next = { ...prev, dateLogs: updatedLogs };
             void saveCachedSnapshot(next);
             return next;
@@ -359,7 +504,7 @@ export function PortalShell() {
         // Ignore single-date failure silently
       }
     },
-    [getPortalHeaders, snapshot?.dateLogs],
+    [getPortalHeaders],
   );
 
   const handleDownloadDocument = useCallback(
@@ -469,7 +614,7 @@ export function PortalShell() {
           existingSnap: activeSnap,
           semesterStart: savedSettings.semesterStart,
         });
-      } else if (missingDatesCount > 5) {
+      } else if (missingDatesCount > 0) {
         autoSyncedOnMountRef.current = true;
         void syncWholePortal({
           forceRebuild: false,
@@ -496,9 +641,7 @@ export function PortalShell() {
       const useDark =
         settings.theme === 'dark' || (settings.theme === 'auto' && mq.matches);
       setIsDarkTheme(useDark);
-      const root = document.documentElement;
-      root.classList.remove('dark', 'light');
-      root.classList.add(useDark ? 'dark' : 'light');
+      applyDocumentTheme(useDark);
     };
     apply();
     mq.addEventListener('change', apply);
@@ -524,9 +667,7 @@ export function PortalShell() {
     const commitTheme = () => {
       const mqDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
       const useDark = nextMode === 'dark' || (nextMode === 'auto' && mqDark);
-      const root = document.documentElement;
-      root.classList.remove('dark', 'light');
-      root.classList.add(useDark ? 'dark' : 'light');
+      applyDocumentTheme(useDark);
       setIsDarkTheme(useDark);
       updateSettings({ theme: nextMode });
     };
@@ -737,6 +878,17 @@ export function PortalShell() {
     ).length;
   }, [snapshot]);
 
+  const historyComplete = useMemo(() => {
+    if (!snapshot || batchProgress !== null) return false;
+    return (
+      countMissingDates(
+        snapshot.dateLogs,
+        settings.semesterStart,
+        toLocalIsoDate(),
+      ) === 0 && overallTotal > 0
+    );
+  }, [snapshot, batchProgress, settings.semesterStart, overallTotal]);
+
   const belowGoalSubjects = useMemo(
     () =>
       subjects
@@ -758,8 +910,13 @@ export function PortalShell() {
 
   if (!hydrated || !snapshot) {
     return (
-      <div className="min-h-dvh p-4 sm:p-8 max-w-[1200px] mx-auto">
-        <DashboardSkeleton label="Checking portal session…" />
+      <div className="min-h-dvh relative bg-[var(--bg-ground)] login-safe-frame px-4 sm:px-6">
+        <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
+          <div className="tab-pattern-overlay" />
+        </div>
+        <div className="relative z-10 max-w-[1200px] mx-auto py-4 sm:py-6">
+          <DashboardSkeleton label="Checking portal session…" />
+        </div>
       </div>
     );
   }
@@ -798,7 +955,7 @@ export function PortalShell() {
       </div>
 
       {/* Airy Light Frosted Liquid-Glass Top Bar (Safe-area aware for iOS Dynamic Island / Notch) */}
-      <header className="glass-topbar sticky top-0 z-40 pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+      <header className="glass-topbar sticky top-0 z-40 pwa-safe-top pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -1046,13 +1203,21 @@ export function PortalShell() {
           >
             <span className="min-w-0 flex-1">{syncBannerError}</span>
             <div className="flex items-center gap-3 shrink-0">
-              {sessionExpiredBanner && (
+              {sessionExpiredBanner ? (
                 <button
                   type="button"
                   onClick={() => router.push('/login')}
                   className="font-bold underline"
                 >
                   Sign in
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void syncWholePortal({ forceRebuild: false })}
+                  className="font-bold underline"
+                >
+                  Retry
                 </button>
               )}
               <button
@@ -1117,6 +1282,7 @@ export function PortalShell() {
               overallPresent={overallPresent}
               overallTotal={overallTotal}
               logDaysCount={logDaysCount}
+              historyComplete={historyComplete}
               settings={settings}
               animateKey={tabAnimKeys.today}
               onNavigate={navigateTo}
@@ -1131,6 +1297,7 @@ export function PortalShell() {
               trend={trend}
               overallPresent={overallPresent}
               overallTotal={overallTotal}
+              historyComplete={historyComplete}
               goalPct={settings.attendanceGoal}
               semesterStart={settings.semesterStart}
               isDark={isDarkTheme}

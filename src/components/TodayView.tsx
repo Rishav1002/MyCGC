@@ -29,6 +29,7 @@ interface TodayViewProps {
   overallPresent: number;
   overallTotal: number;
   logDaysCount: number;
+  historyComplete?: boolean;
   settings: UserSettings;
   animateKey?: number | string;
   onNavigate: (tab: NavPage) => void;
@@ -47,6 +48,7 @@ export function TodayView({
   overallPresent,
   overallTotal,
   logDaysCount,
+  historyComplete = false,
   settings,
   animateKey,
   onNavigate,
@@ -80,7 +82,7 @@ export function TodayView({
     .sort((a, b) => a.portalPct - b.portalPct);
 
   const erpPct = snapshot.overallPortalPct;
-  const hasCounts = logDaysCount > 0 && overallTotal > 0;
+  const hasCounts = historyComplete && logDaysCount > 0 && overallTotal > 0;
   const erpMissed = hasCounts ? Math.max(0, overallTotal - overallPresent) : 0;
   const todayIso = toLocalIsoDate();
   const examStats = computeExamStats(snapshot.exams);
