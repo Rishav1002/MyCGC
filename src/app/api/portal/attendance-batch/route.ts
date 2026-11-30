@@ -7,13 +7,32 @@ import {
   loginToCgcPortal,
 } from '@/lib/erp/client';
 import { NO_STORE_HEADERS, resolvePortalCredentials } from '@/lib/erp/session';
-import { isValidAttendancePageHtml, parseDateWiseAttendanceCol } from '@/lib/erp/parsers';
+import { isValidAttendancePageHtml, parseDateWiseAttendanceColVerified } from '@/lib/erp/parsers';
 import { formatDateMomentLl } from '@/lib/attendance-math';
 import type { LectureLogEntry } from '@/types/portal';
 
 export const maxDuration = 60;
 
 const ATTENDANCE_URL = 'https://student.cgc.ac.in/Attendance.aspx';
+
+function buildAttendanceForm(
+  inputs: Record<string, string>,
+  llLabel: string,
+): URLSearchParams {
+  const form = new URLSearchParams();
+  form.set('__EVENTTARGET', '');
+  form.set('__EVENTARGUMENT', '');
+  form.set('__LASTFOCUS', '');
+  if (inputs['Scriptmanager1'] !== undefined) {
+    form.set('Scriptmanager1', inputs['Scriptmanager1']);
+  }
+  form.set('__VIEWSTATE', inputs['__VIEWSTATE'] || '');
+  form.set('__VIEWSTATEGENERATOR', inputs['__VIEWSTATEGENERATOR'] || '');
+  form.set('__EVENTVALIDATION', inputs['__EVENTVALIDATION'] || '');
+  form.set('ctl00$ContentPlaceHolder1$txtLectureDate', llLabel);
+  form.set('ctl00$ContentPlaceHolder1$btnGetLectureDateWiseAttendance', 'Submit');
+  return form;
+}
 
 export async function POST(req: Request) {
   try {
@@ -25,9 +44,13 @@ export async function POST(req: Request) {
 
     const creds = resolvePortalCredentials(req, body);
     const rawDates = Array.isArray(body?.dates) ? body.dates : [];
-    const dates = rawDates
-      .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
-      .slice(0, 10);
+    const dates = Array.from(
+      new Set(
+        rawDates.filter(
+          (d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d),
+        ),
+      ),
+    ).slice(0, 15);
 
     if (!creds) {
       return NextResponse.json(
@@ -53,24 +76,48 @@ export async function POST(req: Request) {
     }
 
     const logs: Record<string, LectureLogEntry[]> = {};
-    const failedDates: string[] = [];
+    const retrySequential: string[] = [];
 
-    // Chain ASP.NET ViewState sequentially so Session state never collides or returns stale days
-    for (let idx = 0; idx < dates.length; idx++) {
-      const dateIso = dates[idx];
+    // Bounded 4-worker parallel pool sharing one authenticated jar, with strict date verification
+    let cursor = 0;
+    const workerCount = Math.min(4, dates.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < dates.length) {
+          const dateIso = dates[cursor++];
+          const llLabel = formatDateMomentLl(dateIso);
+          const form = buildAttendanceForm(currentInputs, llLabel);
+
+          const res = await fetchWithJar(jar, ATTENDANCE_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Referer: ATTENDANCE_URL,
+            },
+            body: form.toString(),
+          }).catch(() => null);
+
+          if (!res || isErpAuthRedirect(res) || !isValidAttendancePageHtml(res.text)) {
+            retrySequential.push(dateIso);
+            continue;
+          }
+
+          const parsed = parseDateWiseAttendanceColVerified(res.text, dateIso, llLabel);
+          if (parsed.mismatch) {
+            retrySequential.push(dateIso);
+          } else {
+            logs[dateIso] = parsed.entries;
+          }
+        }
+      }),
+    );
+
+    // Chained ViewState sequential recovery for any concurrent collision/transient hiccup
+    const failedDates: string[] = [];
+    for (let idx = 0; idx < retrySequential.length; idx++) {
+      const dateIso = retrySequential[idx];
       const llLabel = formatDateMomentLl(dateIso);
-      const form = new URLSearchParams();
-      form.set('__EVENTTARGET', '');
-      form.set('__EVENTARGUMENT', '');
-      form.set('__LASTFOCUS', '');
-      if (currentInputs['Scriptmanager1'] !== undefined) {
-        form.set('Scriptmanager1', currentInputs['Scriptmanager1']);
-      }
-      form.set('__VIEWSTATE', currentInputs['__VIEWSTATE'] || '');
-      form.set('__VIEWSTATEGENERATOR', currentInputs['__VIEWSTATEGENERATOR'] || '');
-      form.set('__EVENTVALIDATION', currentInputs['__EVENTVALIDATION'] || '');
-      form.set('ctl00$ContentPlaceHolder1$txtLectureDate', llLabel);
-      form.set('ctl00$ContentPlaceHolder1$btnGetLectureDateWiseAttendance', 'Submit');
+      const form = buildAttendanceForm(currentInputs, llLabel);
 
       const res = await fetchWithJar(jar, ATTENDANCE_URL, {
         method: 'POST',
@@ -82,7 +129,7 @@ export async function POST(req: Request) {
       }).catch(() => null);
 
       if (!res || isErpAuthRedirect(res)) {
-        failedDates.push(...dates.slice(idx));
+        failedDates.push(...retrySequential.slice(idx));
         break;
       }
 
@@ -93,14 +140,19 @@ export async function POST(req: Request) {
           currentInputs = nextInputs;
           continue;
         }
-        failedDates.push(...dates.slice(idx + 1));
+        failedDates.push(...retrySequential.slice(idx + 1));
         break;
       }
 
       if (nextInputs['__VIEWSTATE']) {
         currentInputs = nextInputs;
       }
-      logs[dateIso] = parseDateWiseAttendanceCol(res.text, dateIso, llLabel);
+      const parsed = parseDateWiseAttendanceColVerified(res.text, dateIso, llLabel);
+      if (parsed.mismatch) {
+        failedDates.push(dateIso);
+      } else {
+        logs[dateIso] = parsed.entries;
+      }
     }
 
     return NextResponse.json({ logs, failedDates }, { headers: NO_STORE_HEADERS });

@@ -121,7 +121,10 @@ export function SubjectCard({
               {subject.fullName}
             </h4>
           </div>
-          <p className="text-xs text-[var(--text-mute)] truncate">
+          <p
+            className="text-xs text-[var(--text-mute)] truncate"
+            title={subject.faculty || 'Faculty pending'}
+          >
             {subject.faculty || 'Faculty pending'}
             {subject.courseCode && subject.courseCode !== subject.shortCode
               ? ` · ${subject.courseCode}`

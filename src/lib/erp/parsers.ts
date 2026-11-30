@@ -186,39 +186,46 @@ export function isValidAttendancePageHtml(html: string): boolean {
   return $('.aten-yes-tdy .col-md-4').length > 0;
 }
 
-export function parseDateWiseAttendanceCol(html: string, dateIso: string, dateLabel: string): LectureLogEntry[] {
+export function parseDateWiseAttendanceColVerified(
+  html: string,
+  dateIso: string,
+  dateLabel: string,
+): { entries: LectureLogEntry[]; mismatch: boolean } {
   const $ = cheerio.load(html);
   const cols = $('.aten-yes-tdy .col-md-4');
   let matchedEntries: LectureLogEntry[] = [];
+  let foundMatchingCol = false;
 
   // 1. Prefer any column whose explicit date header matches dateIso
   cols.each((_, col) => {
     const headerText = clean($(col).find('.heading-2 .date-inr').text() || $(col).find('.heading-2 h2').text());
     const colIso = parseFlexibleDateToIso(headerText);
     if (colIso === dateIso) {
+      foundMatchingCol = true;
       matchedEntries = parseLectureUl($, $(col).find('.atten-sub.bus-stops ul'), dateIso, headerText || dateLabel);
       return false;
     }
   });
-  if (matchedEntries.length > 0) return matchedEntries;
+  if (foundMatchingCol) return { entries: matchedEntries, mismatch: false };
 
-  // 2. Otherwise inspect the primary query column (eq(0)), verifying ASP.NET didn't return a different explicit date
+  // 2. Otherwise inspect primary query column (eq(0)), detecting ASP.NET stale/concurrent date mismatch
   const firstCol = cols.eq(0);
-  if (!firstCol.length) return [];
+  if (!firstCol.length) return { entries: [], mismatch: true };
 
   const firstHeaderText = clean(firstCol.find('.heading-2 .date-inr').text() || firstCol.find('.heading-2 h2').text());
   const firstIso = parseFlexibleDateToIso(firstHeaderText);
-  if (firstIso && firstIso !== dateIso) return [];
+  if (firstIso && firstIso !== dateIso) return { entries: [], mismatch: true };
 
-  const rows = parseLectureUl($, firstCol.find('.atten-sub.bus-stops ul'), dateIso, firstHeaderText || dateLabel);
-  if (!rows.length) return [];
-
-  // If header had no parseable date, check echoed txtLectureDate input value if present
   const inputVal = clean($('input[name="ctl00$ContentPlaceHolder1$txtLectureDate"]').attr('value') || '');
   const inputIso = parseFlexibleDateToIso(inputVal);
-  if (inputIso && inputIso !== dateIso) return [];
+  if (inputIso && inputIso !== dateIso) return { entries: [], mismatch: true };
 
-  return rows;
+  const rows = parseLectureUl($, firstCol.find('.atten-sub.bus-stops ul'), dateIso, firstHeaderText || dateLabel);
+  return { entries: rows, mismatch: false };
+}
+
+export function parseDateWiseAttendanceCol(html: string, dateIso: string, dateLabel: string): LectureLogEntry[] {
+  return parseDateWiseAttendanceColVerified(html, dateIso, dateLabel).entries;
 }
 
 export function parseChartData(jsonText: string): ChartDataPayload {
@@ -370,7 +377,9 @@ export function parseDailyTimeTable(html: string, dayIndex: number, dayName: str
     const typeMatch = three.match(/\(([^)]+(?:\([^)]*\))?)\)\s*$/);
     const lectureType = typeMatch ? typeMatch[1].trim() : 'T';
     const { startMins, endMins } = parseTimeRange(three);
-    const faculty = four.split('-')[0]?.trim() || four;
+    const faculty = clean(four.split('-')[0] || four);
+    const rawRoom = clean(five || (four.includes('-') ? four.split('-').slice(1).join('-') : ''));
+    const room = /^(?:-|n\/a|tba|nil|null)$/i.test(rawRoom) ? '' : rawRoom;
 
     slots.push({
       index: Number(one) || slots.length + 1,
@@ -383,7 +392,7 @@ export function parseDailyTimeTable(html: string, dayIndex: number, dayName: str
       endMins,
       lectureType,
       faculty,
-      room: five || (four.includes('-') ? four.split('-').slice(1).join('-') : ''),
+      room,
     });
   });
 

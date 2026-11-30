@@ -268,8 +268,26 @@ export function TodayView({
                   : 0;
 
                 const prevSlot = idx > 0 ? todayRoutine[idx - 1] : null;
-                const hasBreakBefore =
-                  prevSlot && slot.startMins - prevSlot.endMins >= 35;
+                const gapMins = prevSlot ? slot.startMins - prevSlot.endMins : 0;
+                const hasBreakBefore = Boolean(prevSlot && gapMins >= 15);
+                const isBreakActive = Boolean(
+                  hasBreakBefore &&
+                    !live &&
+                    prevSlot &&
+                    nowMins >= prevSlot.endMins &&
+                    nowMins < slot.startMins,
+                );
+                const breakRemaining = isBreakActive ? Math.max(1, slot.startMins - nowMins) : 0;
+                const breakProgressPct =
+                  isBreakActive && prevSlot
+                    ? Math.max(
+                        4,
+                        Math.min(
+                          100,
+                          ((nowMins - prevSlot.endMins) / Math.max(1, gapMins)) * 100,
+                        ),
+                      )
+                    : 0;
 
                 const timeParts = slot.timeRange.split(/\s*(?:to|-|–)\s*/i);
                 const startText = timeParts[0] || slot.timeRange;
@@ -278,12 +296,88 @@ export function TodayView({
                 return (
                   <div key={`${slot.index}-${slot.subjectShort}-${slot.timeRange}`}>
                     {hasBreakBefore && (
-                      <div className="mb-2 px-4 py-1.5 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-mute)] inline-block">
-                        Break until {startText}
+                      <div className="mb-2">
+                        {/* Contracted Break Pill when not currently in break */}
+                        <div
+                          className="grid"
+                          style={{
+                            gridTemplateRows: isBreakActive ? '0fr' : '1fr',
+                            transition: 'grid-template-rows 360ms cubic-bezier(0.22, 1, 0.36, 1)',
+                          }}
+                        >
+                          <div className="overflow-hidden">
+                            <div
+                              className="px-4 py-1.5 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-mute)] inline-block transition-opacity duration-200"
+                              style={{ opacity: isBreakActive ? 0 : 1 }}
+                            >
+                              Break until {startText}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Expanded "Happening now" Break Card */}
+                        <div
+                          className="grid"
+                          style={{
+                            gridTemplateRows: isBreakActive ? '1fr' : '0fr',
+                            transition: 'grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+                          }}
+                        >
+                          <div className="overflow-hidden rounded-[22px]">
+                            <div
+                              className="relative p-5 sm:p-6 space-y-4 overflow-hidden rounded-[22px] isolation-isolate [transform:translateZ(0)] border border-[#F08A38]/35 transition-opacity duration-300"
+                              style={{
+                                background:
+                                  'linear-gradient(145deg, #1E2434 0%, #151A27 100%)',
+                                color: '#FFFFFF',
+                                opacity: isBreakActive ? 1 : 0,
+                              }}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="inline-flex items-center gap-2">
+                                  <span className="text-xs font-semibold tracking-wide text-white/85">
+                                    Happening now
+                                  </span>
+                                  <span className="rounded-full bg-[#F08A38]/20 border border-[#F08A38]/40 px-2.5 py-0.5 text-[10px] font-bold text-[#F08A38]">
+                                    Break
+                                  </span>
+                                </div>
+                                <span className="rounded-full px-3 py-1 text-xs font-bold tnum bg-white/15 text-white">
+                                  {breakRemaining} min left
+                                </span>
+                              </div>
+
+                              <div className="space-y-1.5 relative z-10">
+                                <h3 className="font-display text-lg sm:text-xl font-extrabold leading-snug tracking-tight">
+                                  Break
+                                </h3>
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-white/80 tnum">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <Clock className="h-3.5 w-3.5 text-[#F08A38]" />
+                                    Up next: {slot.subjectShort} at {startText}
+                                  </span>
+                                  {slot.room && (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <MapPin className="h-3.5 w-3.5 text-[#F08A38]" />
+                                      {slot.room}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="relative z-10 h-1.5 w-full rounded-full overflow-hidden bg-white/15">
+                                <div
+                                  className="bar-fill h-full rounded-full bg-[#F08A38]"
+                                  style={{ transform: `scaleX(${breakProgressPct / 100})` }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     )}
 
-                    {/* Expanded Live Card (Glossy Blue Liquid Glass #2D46C9 + Full Subject Name) */}
+                    {/* Expanded Live Lecture Card (#2D46C9 with smooth clipped corners) */}
                     <div
                       className="grid"
                       style={{
@@ -291,16 +385,11 @@ export function TodayView({
                         transition: 'grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1)',
                       }}
                     >
-                      <div className="overflow-hidden">
+                      <div className="overflow-hidden rounded-[22px]">
                         <div
-                          className="relative p-5 sm:p-6 space-y-4 overflow-hidden rounded-[22px] transition-opacity duration-300"
+                          className="relative p-5 sm:p-6 space-y-4 overflow-hidden rounded-[22px] isolation-isolate [transform:translateZ(0)] border border-white/20 transition-opacity duration-300"
                           style={{
-                            background: 'rgba(45, 70, 201, 0.92)',
-                            backdropFilter: 'blur(18px) saturate(180%)',
-                            WebkitBackdropFilter: 'blur(18px) saturate(180%)',
-                            border: '1px solid rgba(255, 255, 255, 0.25)',
-                            boxShadow:
-                              'inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 14px 30px -10px rgba(45, 70, 201, 0.48)',
+                            background: 'linear-gradient(145deg, #2D46C9 0%, #2439AC 100%)',
                             color: '#FFFFFF',
                             opacity: isRunning ? 1 : 0,
                           }}
@@ -325,7 +414,7 @@ export function TodayView({
                               </span>
                               <span className="inline-flex items-center gap-1.5">
                                 <MapPin className="h-3.5 w-3.5" />
-                                {slot.room || 'Room TBA'}
+                                {slot.room || '—'}
                               </span>
                               {slot.faculty && (
                                 <span>
@@ -344,7 +433,7 @@ export function TodayView({
 
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none select-none absolute -bottom-3 right-4 font-display text-5xl sm:text-6xl font-extrabold tracking-tighter text-white/15"
+                            className="pointer-events-none select-none absolute bottom-3 right-4 font-display text-2xl font-bold tracking-tight leading-none text-white/15"
                           >
                             {slot.subjectShort}
                           </span>
@@ -378,13 +467,10 @@ export function TodayView({
                             <div className="text-sm font-bold text-[var(--text-ink)] truncate">
                               {slot.subjectShort}
                             </div>
-                            <div className="text-[11px] text-[var(--text-mute)] truncate">
-                              {slot.lectureType}
-                            </div>
                           </div>
 
                           <div className="hidden sm:block sm:col-span-2 text-xs text-[var(--text-secondary)] truncate">
-                            {slot.room || 'TBA'}
+                            {slot.room || '—'}
                           </div>
 
                           <div className="col-span-4 sm:col-span-3 text-right">

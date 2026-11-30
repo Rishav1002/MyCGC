@@ -54,6 +54,39 @@ export function countMissingDates(
   return missing;
 }
 
+/** Returns ISO dates for the rolling recent window ending at endIso (inclusive). */
+export function getRecentDeltaDates(endIso: string, days = 4): string[] {
+  const base = new Date(`${endIso}T12:00:00`);
+  if (Number.isNaN(base.getTime())) return [endIso];
+  const out: string[] = [];
+  for (let i = Math.max(1, days) - 1; i >= 0; i--) {
+    const d = new Date(base);
+    d.setDate(base.getDate() - i);
+    out.push(toLocalIsoDate(d));
+  }
+  return out;
+}
+
+/** Returns Mon..Sat ISO dates for the week containing baseIsoDate. */
+export function getWeekWeekdayIsos(baseIsoDate: string): { dayIndex: number; isoDate: string }[] {
+  const anchor = new Date(`${baseIsoDate}T12:00:00Z`);
+  if (Number.isNaN(anchor.getTime())) return [];
+  const dow = anchor.getUTCDay();
+  const mondayOffset = dow === 0 ? -6 : 1 - dow;
+  const monday = new Date(anchor);
+  monday.setUTCDate(anchor.getUTCDate() + mondayOffset);
+  const out: { dayIndex: number; isoDate: string }[] = [];
+  for (let i = 0; i < 6; i++) {
+    const d = new Date(monday);
+    d.setUTCDate(monday.getUTCDate() + i);
+    out.push({
+      dayIndex: d.getUTCDay(),
+      isoDate: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`,
+    });
+  }
+  return out;
+}
+
 export interface AttendanceStats {
   pct: number;
   missed: number;
@@ -194,6 +227,21 @@ function normalizeFacultyTitle(name: string): string {
   return name.replace(/\s+/g, ' ').trim();
 }
 
+/** Formats full uppercase ERP faculty names ("MR. VIJAY KUMAR") to Title Case ("Mr. Vijay Kumar"). */
+export function formatFacultyDisplayName(name: string): string {
+  const cleaned = normalizeFacultyTitle(name);
+  if (!cleaned) return '';
+  if (!isFullFacultyName(cleaned)) return cleaned.toUpperCase();
+  return cleaned
+    .split(' ')
+    .map((word) => {
+      if (!word) return '';
+      if (/^[A-Za-z]\.?$/.test(word)) return `${word.charAt(0).toUpperCase()}${word.endsWith('.') ? '.' : ''}`;
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
 function getInitialVariants(fullName: string): string[] {
   const stripped = fullName
     .replace(/\b(?:dr|mr|mrs|ms|miss|prof|er)\.?\s+/gi, ' ')
@@ -268,7 +316,7 @@ export function resolveFacultyName(
 ): string {
   const code = shortCode.trim().toUpperCase();
   const direct = directory.byShort.get(code);
-  if (direct && isFullFacultyName(direct)) return direct;
+  if (direct && isFullFacultyName(direct)) return formatFacultyDisplayName(direct);
 
   const initKey = fallbackInitials.replace(/[^A-Za-z]/g, '').toUpperCase();
 
@@ -278,7 +326,7 @@ export function resolveFacultyName(
   if (paired && isFullFacultyName(paired)) {
     const pairedInits = getInitialVariants(paired);
     if (!initKey || pairedInits.includes(initKey)) {
-      return paired;
+      return formatFacultyDisplayName(paired);
     }
   }
 
@@ -286,11 +334,11 @@ export function resolveFacultyName(
   if (initKey) {
     const matches = directory.initialsToFull.get(initKey);
     if (matches && matches.size === 1) {
-      return Array.from(matches)[0];
+      return formatFacultyDisplayName(Array.from(matches)[0]);
     }
   }
 
-  return direct || fallbackInitials.trim() || 'Faculty';
+  return direct ? formatFacultyDisplayName(direct) : fallbackInitials.trim() || 'Faculty';
 }
 
 /**

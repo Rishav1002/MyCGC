@@ -331,13 +331,24 @@ input[type='password']::-ms-clear {
   background: linear-gradient(
     to right,
     var(--brand-spine) 0%,
-    var(--brand-spine) var(--range-pct, 50%),
-    var(--bg-inset) var(--range-pct, 50%),
+    var(--brand-spine) var(--range-fill, 50%),
+    var(--bg-inset) var(--range-fill, 50%),
     var(--bg-inset) 100%
   );
   border: 1px solid var(--border-subtle);
   outline: none;
   cursor: pointer;
+}
+
+.goal-input {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.goal-input::-webkit-outer-spin-button,
+.goal-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .goal-range::-webkit-slider-thumb {

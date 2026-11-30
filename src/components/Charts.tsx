@@ -387,12 +387,18 @@ interface TrendAreaChartProps {
   points: TrendPoint[];
   goalPct: number;
   animateKey?: number | string;
+  title?: string;
 }
 
 /**
  * Trend line rendered in primary ink with date-range slicer, scrubbing, and replay climb.
  */
-export function TrendAreaChart({ points, goalPct, animateKey }: TrendAreaChartProps) {
+export function TrendAreaChart({
+  points,
+  goalPct,
+  animateKey,
+  title = 'Attendance Progress',
+}: TrendAreaChartProps) {
   const [range, setRange] = useState<'all' | '14' | '7'>('all');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -445,8 +451,18 @@ export function TrendAreaChart({ points, goalPct, animateKey }: TrendAreaChartPr
 
   if (points.length === 0) {
     return (
-      <div className="flex h-[180px] items-center justify-center text-xs text-[var(--text-mute)]">
-        No attendance history yet.
+      <div className="w-full space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="text-sm font-bold text-[var(--text-ink)] truncate">{title}</h3>
+            <span className="tnum rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-mute)] shrink-0">
+              0d
+            </span>
+          </div>
+        </div>
+        <div className="flex h-[180px] items-center justify-center text-xs text-[var(--text-mute)]">
+          No attendance history yet.
+        </div>
       </div>
     );
   }
@@ -476,32 +492,17 @@ export function TrendAreaChart({ points, goalPct, animateKey }: TrendAreaChartPr
   };
 
   return (
-    <div className="w-full space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 text-xs">
-          <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-mute)]" />
-          <span className="font-medium text-[var(--text-secondary)]">{active?.pt.label}</span>
-          <span className="tnum font-bold text-[var(--text-ink)]">
-            {active ? `${formatPct(active.pt.pct)}%` : '0%'}
+    <div className="w-full space-y-2.5">
+      {/* Row 1: Fixed Card Title + Day Count Pill & Pinned Slicer Controls */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <h3 className="text-sm font-bold text-[var(--text-ink)] truncate">{title}</h3>
+          <span className="tnum rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-mute)] shrink-0">
+            {points.length}d
           </span>
-          <span className="tnum text-[var(--text-mute)]">
-            ({active?.pt.present}/{active?.pt.total})
-          </span>
-          {sliced.length >= 2 && (
-            <span
-              className="tnum rounded-[20px] px-2 py-0.5 text-[11px] font-semibold"
-              style={{
-                color: delta >= 0 ? 'var(--status-safe)' : 'var(--status-risk)',
-                backgroundColor: delta >= 0 ? 'var(--status-safe-bg)' : 'var(--status-risk-bg)',
-              }}
-            >
-              {delta >= 0 ? '+' : ''}
-              {formatPct(delta)}%
-            </span>
-          )}
         </div>
 
-        <div className="spine-segment">
+        <div className="spine-segment shrink-0">
           {(
             [
               { id: 'all', label: 'All' },
@@ -524,6 +525,33 @@ export function TrendAreaChart({ points, goalPct, animateKey }: TrendAreaChartPr
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Row 2: Dedicated Single-Line Scrub Readout (zero header wrap/shift) */}
+      <div
+        data-no-tab-swipe
+        className="min-h-[32px] flex items-center gap-2 text-xs tnum whitespace-nowrap overflow-x-auto no-scrollbar"
+      >
+        <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--text-mute)] shrink-0" />
+        <span className="font-medium text-[var(--text-secondary)] shrink-0">{active?.pt.label}</span>
+        <span className="font-bold text-[var(--text-ink)] shrink-0">
+          {active ? `${formatPct(active.pt.pct)}%` : '0%'}
+        </span>
+        <span className="text-[var(--text-mute)] shrink-0">
+          ({active?.pt.present}/{active?.pt.total})
+        </span>
+        {sliced.length >= 2 && (
+          <span
+            className="shrink-0 rounded-[20px] px-2 py-0.5 text-[11px] font-semibold"
+            style={{
+              color: delta >= 0 ? 'var(--status-safe)' : 'var(--status-risk)',
+              backgroundColor: delta >= 0 ? 'var(--status-safe-bg)' : 'var(--status-risk-bg)',
+            }}
+          >
+            {delta >= 0 ? '+' : ''}
+            {formatPct(delta)}%
+          </span>
+        )}
       </div>
 
       <svg

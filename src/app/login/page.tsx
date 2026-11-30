@@ -20,6 +20,7 @@ import {
   loadSettings,
   saveCachedDateLogs,
   saveCachedSnapshot,
+  saveLastFullSyncAt,
   saveRememberedStudentId,
   saveSealedSessionToken,
 } from '@/lib/storage';
@@ -109,6 +110,7 @@ export default function ErpLoginPage() {
       await saveSealedSessionToken(data.sessionToken ?? null, remember);
       await saveCachedDateLogs(data.snapshot.dateLogs);
       await saveCachedSnapshot(data.snapshot);
+      saveLastFullSyncAt(data.snapshot.syncedAt);
       try {
         sessionStorage.removeItem('cgc_demo_mode');
         sessionStorage.setItem('cgc_mate_just_logged_in', '1');

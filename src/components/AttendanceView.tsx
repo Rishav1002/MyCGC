@@ -636,14 +636,6 @@ export function AttendanceView({
         </section>
 
         <section className="spine-card p-5 xl:col-span-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-[var(--text-ink)]">
-              Attendance Progress
-            </h3>
-            <span className="tnum text-xs text-[var(--text-mute)]">
-              {trend.length}d
-            </span>
-          </div>
           <TrendAreaChart points={trend} goalPct={goalPct} animateKey={animateKey} />
         </section>
       </div>

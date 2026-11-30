@@ -6,6 +6,7 @@ const DATELOGS_KEY = 'cgc_pulse_datelogs_v2';
 const SETTINGS_KEY = 'cgc_pulse_settings_v1';
 const LAST_STUDENT_KEY = 'cgc_mate_student_hint_v1';
 const SEALED_SESSION_KEY = 'cgc_mate_sealed_session_v1';
+const LAST_FULL_SYNC_KEY = 'cgc_mate_last_full_sync_v1';
 const LEGACY_CREDS_KEY = 'cgc_pulse_creds_v1';
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -152,6 +153,31 @@ export async function saveSealedSessionToken(
   }
 }
 
+export function loadLastFullSyncAt(): number | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LAST_FULL_SYNC_KEY);
+    if (!raw) return null;
+    const ts = Date.parse(raw);
+    return Number.isFinite(ts) ? ts : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastFullSyncAt(iso: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (iso) {
+      localStorage.setItem(LAST_FULL_SYNC_KEY, iso);
+    } else {
+      localStorage.removeItem(LAST_FULL_SYNC_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export async function clearAllLocalData(): Promise<void> {
   try {
     await del(SNAPSHOT_KEY);
@@ -165,6 +191,7 @@ export async function clearAllLocalData(): Promise<void> {
     try {
       localStorage.removeItem(LAST_STUDENT_KEY);
       localStorage.removeItem(SEALED_SESSION_KEY);
+      localStorage.removeItem(LAST_FULL_SYNC_KEY);
       sessionStorage.removeItem(SEALED_SESSION_KEY);
     } catch {
       // Ignore

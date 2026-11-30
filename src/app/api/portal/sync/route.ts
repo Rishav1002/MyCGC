@@ -31,12 +31,18 @@ import {
   parseSubjectDetailsPage,
   parseWeeklyTimeTable,
 } from '@/lib/erp/parsers';
-import { getIstNowParts } from '@/lib/attendance-math';
+import {
+  formatDateMomentLl,
+  getIstNowParts,
+  getWeekWeekdayIsos,
+  normalizeLectureKind,
+} from '@/lib/attendance-math';
 import type {
   AssignmentItem,
   EContentItem,
   LectureLogEntry,
   PortalSnapshot,
+  RoutineSlot,
   SyllabusItem,
   SyncModuleStatus,
 } from '@/types/portal';
@@ -44,6 +50,25 @@ import type {
 export const maxDuration = 60;
 
 const BASE = 'https://student.cgc.ac.in';
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx]);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, Math.max(1, items.length)) }, runWorker),
+  );
+  return results;
+}
 
 function okHtmlRes<T extends { status: number; url: string; text: string }>(res: T | null): T | null {
   return res && !isErpAuthRedirect(res) ? res : null;
@@ -60,6 +85,7 @@ export async function POST(req: Request) {
       username?: unknown;
       password?: unknown;
       remember?: unknown;
+      mode?: unknown;
     } | null;
 
     const creds = resolvePortalCredentials(req, body);
@@ -76,6 +102,7 @@ export async function POST(req: Request) {
       body.username.trim().length > 0 &&
       typeof body?.password === 'string' &&
       body.password.length > 0;
+    const syncMode: 'quick' | 'full' = !explicitLogin && body?.mode === 'quick' ? 'quick' : 'full';
     const rememberSession = body?.remember !== false;
 
     const { jar, landingUrl } = await loginToCgcPortal(username, password);
@@ -87,20 +114,21 @@ export async function POST(req: Request) {
     }
 
     const dash = parseDashboard(dashRes.text);
+    const istNow = getIstNowParts();
+    const todayIso = istNow.isoDate;
 
-    // Fetch core modules in parallel inside the authenticated cookie jar.
-    // Secondary modules fail gracefully so transient ERP hiccups do not block sign-in.
+    // Fetch core fast modules (and full static modules only when syncMode === 'full')
     const [
       spiRes,
       attRes,
       chartRes,
-      weekTtRes,
       dailyTtRes,
+      noticesRes,
+      weekTtRes,
       profileRes,
       feesPendingRes,
       resultsRes,
       examRes,
-      noticesRes,
       holidaysRes,
       academicRes,
       econtentRes,
@@ -115,16 +143,32 @@ export async function POST(req: Request) {
         method: 'GET',
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Requested-With': 'XMLHttpRequest', Referer: `${BASE}/Attendance.aspx` },
       }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/StudentMasterTimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
       fetchWithJar(jar, `${BASE}/TimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/StudentMasterInfo.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/StudentResult.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/ExamHallTicket.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
       fetchWithJar(jar, `${BASE}/Notices.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/Holidays.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/AcademicDash/StudentUI/StudentHome.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/Econtent.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      syncMode === 'full'
+        ? fetchWithJar(jar, `${BASE}/StudentMasterTimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
+        : Promise.resolve(null),
+      syncMode === 'full'
+        ? fetchWithJar(jar, `${BASE}/StudentMasterInfo.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
+        : Promise.resolve(null),
+      syncMode === 'full'
+        ? fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
+        : Promise.resolve(null),
+      syncMode === 'full'
+        ? fetchWithJar(jar, `${BASE}/StudentResult.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
+        : Promise.resolve(null),
+      syncMode === 'full'
+        ? fetchWithJar(jar, `${BASE}/ExamHallTicket.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
+        : Promise.resolve(null),
+      syncMode === 'full'
+        ? fetchWithJar(jar, `${BASE}/Holidays.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
+        : Promise.resolve(null),
+      syncMode === 'full'
+        ? fetchWithJar(jar, `${BASE}/AcademicDash/StudentUI/StudentHome.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
+        : Promise.resolve(null),
+      syncMode === 'full'
+        ? fetchWithJar(jar, `${BASE}/Econtent.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     if (isErpAuthRedirect(attRes) || !isValidAttendancePageHtml(attRes.text)) {
@@ -163,10 +207,10 @@ export async function POST(req: Request) {
         }).catch(() => null)
       : Promise.resolve(null);
 
-    // Fetch student photo as data URI if not embedded inline
+    // Fetch student photo only on explicit login / full sync if not embedded inline
     let photoDataUrl = dash.profileBase64Img;
     const photoPromise =
-      !photoDataUrl && dash.headerAvatarSrc
+      syncMode === 'full' && !photoDataUrl && dash.headerAvatarSrc
         ? fetchWithJar(jar, new URL(dash.headerAvatarSrc, `${BASE}/`).toString(), {
             headers: { Referer: `${BASE}/Dashboard.aspx` },
           })
@@ -188,14 +232,61 @@ export async function POST(req: Request) {
     const validFeesPaidRes = okHtmlRes(feesPaidRawRes);
     photoDataUrl = resolvedPhoto;
 
-    const istNow = getIstNowParts();
-    const todayIso = istNow.isoDate;
     const attParsed = parseAttendancePage(attRes.text, todayIso);
     const chartData = validChartRes ? parseChartData(validChartRes.text) : { subjects: [], lab: [], theory: [], workshop: [] };
     const weeklyRoutine = validWeekTtRes ? parseWeeklyTimeTable(validWeekTtRes.text) : [];
     const dailyRoutine = validDailyTtRes
       ? parseDailyTimeTable(validDailyTtRes.text, istNow.dayIndex, istNow.dayName)
       : [];
+
+    // Fetch remaining Mon..Sat weekday rooms & full faculty from TimeTable.aspx during full sync
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const allWeekDailySlots: RoutineSlot[] = [...dailyRoutine];
+    if (syncMode === 'full' && validDailyTtRes && weeklyRoutine.length > 0) {
+      let ttInputs = extractHiddenInputs(validDailyTtRes.text);
+      const scheduledDays = new Set(weeklyRoutine.map((s) => s.dayIndex));
+      const otherWeekdays = getWeekWeekdayIsos(todayIso).filter(
+        (w) => w.dayIndex !== istNow.dayIndex && scheduledDays.has(w.dayIndex),
+      );
+      if (ttInputs['__VIEWSTATE'] && otherWeekdays.length > 0) {
+        for (const w of otherWeekdays) {
+          const ttForm = new URLSearchParams();
+          ttForm.set('__EVENTTARGET', '');
+          ttForm.set('__EVENTARGUMENT', '');
+          ttForm.set('__LASTFOCUS', '');
+          if (ttInputs['Scriptmanager1'] !== undefined) {
+            ttForm.set('Scriptmanager1', ttInputs['Scriptmanager1']);
+          }
+          ttForm.set('__VIEWSTATE', ttInputs['__VIEWSTATE'] || '');
+          ttForm.set('__VIEWSTATEGENERATOR', ttInputs['__VIEWSTATEGENERATOR'] || '');
+          ttForm.set('__EVENTVALIDATION', ttInputs['__EVENTVALIDATION'] || '');
+          ttForm.set('ctl00$ContentPlaceHolder1$txtTimeTableDate', formatDateMomentLl(w.isoDate));
+          ttForm.set('ctl00$ContentPlaceHolder1$btnView', 'View');
+
+          const dayRes = await fetchWithJar(jar, `${BASE}/TimeTable.aspx`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Referer: `${BASE}/TimeTable.aspx`,
+            },
+            body: ttForm.toString(),
+          }).catch(() => null);
+
+          if (!dayRes || isErpAuthRedirect(dayRes)) break;
+          const nextInputs = extractHiddenInputs(dayRes.text);
+          if (nextInputs['__VIEWSTATE']) {
+            ttInputs = nextInputs;
+          }
+          const parsedDay = parseDailyTimeTable(
+            dayRes.text,
+            w.dayIndex,
+            dayNames[w.dayIndex] ?? 'Monday',
+          );
+          allWeekDailySlots.push(...parsedDay);
+        }
+      }
+    }
+
     const profileParsed = validProfileRes
       ? parseProfile(validProfileRes.text)
       : {
@@ -217,31 +308,26 @@ export async function POST(req: Request) {
       : { totalAssignments: 0, submittedAssignments: 0, subjects: [], recentContent: [], assignments: [], syllabi: [] };
     const econtentNotes = validEcontentRes ? parseEcontentPage(validEcontentRes.text) : [];
 
-    // Soft per-subject 6.5s timeout so one slow subject never discards other completed subjects
-    const detailTargets = academic.subjects
-      .filter((s) => s.detailUrl && s.detailUrl !== '#')
-      .slice(0, 12);
+    // Bounded-concurrency (4 workers) subject detail fetches with 6.5s per-subject soft limit
+    const detailTargets =
+      syncMode === 'full'
+        ? academic.subjects.filter((s) => s.detailUrl && s.detailUrl !== '#').slice(0, 12)
+        : [];
 
-    const detailSettled = detailTargets.length
-      ? await Promise.allSettled(
-          detailTargets.map((sub) =>
-            Promise.race([
-              fetchWithJar(jar, sub.detailUrl, {
-                headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
-              })
-                .then((r) =>
-                  isErpAuthRedirect(r) ? null : parseSubjectDetailsPage(r.text, sub.shortCode),
-                )
-                .catch(() => null),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
-            ]),
-          ),
+    const subjectDetailResults = detailTargets.length
+      ? await mapWithConcurrency(detailTargets, 4, (sub) =>
+          Promise.race([
+            fetchWithJar(jar, sub.detailUrl, {
+              headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
+            })
+              .then((r) =>
+                isErpAuthRedirect(r) ? null : parseSubjectDetailsPage(r.text, sub.shortCode),
+              )
+              .catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
+          ]),
         )
       : [];
-
-    const subjectDetailResults = detailSettled.map((r) =>
-      r.status === 'fulfilled' ? r.value : null,
-    );
     const settledDetailsCount = subjectDetailResults.filter(Boolean).length;
 
     const allNotes: EContentItem[] = [...dash.recentContent, ...econtentNotes];
@@ -265,28 +351,56 @@ export async function POST(req: Request) {
     academic.assignments = allAssignments;
     academic.syllabi = allSyllabi;
 
-    // Enrich exam & routine full names from AcademicHub
+    // Enrich exam & routine full names, rooms, and full faculty from AcademicHub + TimeTable.aspx
     const nameByShort = new Map(academic.subjects.map((s) => [s.shortCode.toUpperCase(), s.fullName]));
     const exams = examsRaw.map((ex) => ({
       ...ex,
       subjectName: nameByShort.get(ex.subjectShort.toUpperCase()) || ex.subjectName,
     }));
-    const dailyByKey = new Map<string, string>();
-    for (const d of dailyRoutine) {
+
+    const roomByDaySubStart = new Map<string, string>();
+    const roomByDaySub = new Map<string, string>();
+    const roomBySubKind = new Map<string, string>();
+    const roomBySub = new Map<string, string>();
+    const facultyBySub = new Map<string, string>();
+
+    for (const d of allWeekDailySlots) {
+      const code = d.subjectShort.trim().toUpperCase();
+      if (!code) continue;
+      const kind = normalizeLectureKind(d.lectureType);
+      if (d.faculty && (!facultyBySub.has(code) || d.faculty.length > (facultyBySub.get(code)?.length ?? 0))) {
+        facultyBySub.set(code, d.faculty);
+      }
       if (d.room) {
-        dailyByKey.set(`${d.subjectShort.toUpperCase()}|${d.startMins}`, d.room);
+        roomByDaySubStart.set(`${d.dayIndex}|${code}|${d.startMins}`, d.room);
+        if (!roomByDaySub.has(`${d.dayIndex}|${code}`)) roomByDaySub.set(`${d.dayIndex}|${code}`, d.room);
+        if (!roomBySubKind.has(`${code}|${kind}`)) roomBySubKind.set(`${code}|${kind}`, d.room);
+        if (!roomBySub.has(code)) roomBySub.set(code, d.room);
       }
     }
 
-    const enrichedWeekly = weeklyRoutine.map((slot) => ({
-      ...slot,
-      subjectName: nameByShort.get(slot.subjectShort.toUpperCase()) || slot.subjectName,
-      room:
+    const enrichedWeekly = weeklyRoutine.map((slot) => {
+      const code = slot.subjectShort.trim().toUpperCase();
+      const kind = normalizeLectureKind(slot.lectureType);
+      const matchedRoom =
         slot.room ||
-        (slot.dayIndex === istNow.dayIndex
-          ? dailyByKey.get(`${slot.subjectShort.toUpperCase()}|${slot.startMins}`) || ''
-          : ''),
-    }));
+        roomByDaySubStart.get(`${slot.dayIndex}|${code}|${slot.startMins}`) ||
+        roomByDaySub.get(`${slot.dayIndex}|${code}`) ||
+        roomBySubKind.get(`${code}|${kind}`) ||
+        roomBySub.get(code) ||
+        '';
+      const candFac = facultyBySub.get(code);
+      const enrichedFaculty =
+        candFac && (!slot.faculty || candFac.length > slot.faculty.length)
+          ? candFac
+          : slot.faculty;
+      return {
+        ...slot,
+        subjectName: nameByShort.get(code) || slot.subjectName,
+        room: matchedRoom,
+        faculty: enrichedFaculty,
+      };
+    });
     const enrichedDaily = dailyRoutine.map((slot) => ({
       ...slot,
       subjectName: nameByShort.get(slot.subjectShort.toUpperCase()) || slot.subjectName,
@@ -301,16 +415,18 @@ export async function POST(req: Request) {
     const cgpaParsed = validSpiRes ? parseSpiCpi(validSpiRes.text) : 'N/A';
     const moduleStatus: SyncModuleStatus = {
       chartData: Boolean(validChartRes),
-      weeklyRoutine: Boolean(validWeekTtRes),
+      weeklyRoutine: syncMode === 'full' && Boolean(validWeekTtRes),
       dailyRoutine: Boolean(validDailyTtRes),
-      profile: Boolean(validProfileRes),
-      fees: Boolean(validFeesPendingRes && validFeesPaidRes),
-      results: Boolean(validResultsRes),
-      exams: Boolean(validExamRes),
+      profile: syncMode === 'full' && Boolean(validProfileRes),
+      fees: syncMode === 'full' && Boolean(validFeesPendingRes && validFeesPaidRes),
+      results: syncMode === 'full' && Boolean(validResultsRes),
+      exams: syncMode === 'full' && Boolean(validExamRes),
       notices: Boolean(validNoticesRes),
-      holidays: Boolean(validHolidaysRes),
-      academic: Boolean(validAcademicRes),
-      subjectDetails: detailTargets.length === 0 || settledDetailsCount === detailTargets.length,
+      holidays: syncMode === 'full' && Boolean(validHolidaysRes),
+      academic: syncMode === 'full' && Boolean(validAcademicRes),
+      subjectDetails:
+        syncMode === 'full' &&
+        (detailTargets.length === 0 || settledDetailsCount === detailTargets.length),
     };
 
     const snapshot: PortalSnapshot = {
@@ -351,7 +467,7 @@ export async function POST(req: Request) {
 
     const sessionToken = explicitLogin ? sealCredentials(creds) : undefined;
     const res = NextResponse.json(
-      { snapshot, moduleStatus, ...(sessionToken ? { sessionToken } : {}) },
+      { snapshot, syncMode, moduleStatus, ...(sessionToken ? { sessionToken } : {}) },
       { headers: NO_STORE_HEADERS },
     );
     if (explicitLogin) {

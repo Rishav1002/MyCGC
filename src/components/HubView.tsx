@@ -59,6 +59,7 @@ export interface HubViewProps {
   isSyncing: boolean;
   syncToast: string | null;
   onSyncNow: () => void;
+  onFullRebuild?: () => void;
   verifyingPortal: boolean;
   verifyMessage: string | null;
   onVerifyPortal: () => void;
@@ -86,6 +87,7 @@ export function HubView({
   isSyncing,
   syncToast,
   onSyncNow,
+  onFullRebuild,
   verifyingPortal,
   verifyMessage,
   onVerifyPortal,
@@ -208,7 +210,8 @@ export function HubView({
     onUpdateSettings({ attendanceGoal: clamped });
   };
 
-  const goalRangePct = ((Math.min(100, Math.max(30, settings.attendanceGoal)) - 30) / 70) * 100;
+  const goalFrac = (Math.min(100, Math.max(30, settings.attendanceGoal)) - 30) / 70;
+  const goalRangeFill = `calc(${(goalFrac * 100).toFixed(4)}% + ${(11 - 22 * goalFrac).toFixed(2)}px)`;
 
   return (
     <div className="space-y-5">
@@ -864,22 +867,22 @@ export function HubView({
                   Attendance Target
                 </div>
 
-                {/* Compact Stepper + Direct Input Pill (never wraps on mobile) */}
+                {/* Compact Stepper + Direct Input Pill (zero clipping on 3-digit 100%) */}
                 <div
                   data-no-tab-swipe
-                  className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] border border-[var(--border-subtle)] p-1 shrink-0"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] border border-[var(--border-subtle)] p-1 shrink-0 whitespace-nowrap"
                 >
                   <button
                     type="button"
                     onClick={() => setGoalPct(settings.attendanceGoal - 1)}
                     disabled={settings.attendanceGoal <= 30}
                     aria-label="Decrease target percentage"
-                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors"
+                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors shrink-0"
                   >
                     <Minus className="h-3.5 w-3.5" />
                   </button>
 
-                  <label className="inline-flex items-center justify-center rounded-full bg-[var(--brand-soft)] px-2.5 py-0.5 cursor-text">
+                  <label className="inline-flex items-center justify-center rounded-full bg-[var(--brand-soft)] min-w-[64px] px-3 py-1 cursor-text shrink-0 whitespace-nowrap">
                     <input
                       type="number"
                       min={30}
@@ -894,9 +897,9 @@ export function HubView({
                       }}
                       onBlur={() => setGoalPct(Number(customGoalInput) || settings.attendanceGoal)}
                       aria-label="Custom goal percentage"
-                      className="w-8 bg-transparent text-xs tnum font-extrabold text-[var(--brand-spine)] focus:outline-none text-center"
+                      className="goal-input w-[3.4ch] min-w-[36px] bg-transparent text-xs tnum font-extrabold text-[var(--brand-spine)] focus:outline-none text-center"
                     />
-                    <span className="text-xs font-extrabold text-[var(--brand-spine)]">%</span>
+                    <span className="text-xs font-extrabold text-[var(--brand-spine)] shrink-0">%</span>
                   </label>
 
                   <button
@@ -904,50 +907,58 @@ export function HubView({
                     onClick={() => setGoalPct(settings.attendanceGoal + 1)}
                     disabled={settings.attendanceGoal >= 100}
                     aria-label="Increase target percentage"
-                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors"
+                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors shrink-0"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
 
-              {/* 4 Presets */}
-              <div className="grid grid-cols-4 gap-2">
-                {GOAL_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setGoalPct(preset)}
-                    className={`min-h-[38px] rounded-full text-xs font-bold tnum border transition-colors ${
-                      settings.attendanceGoal === preset
-                        ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)]'
-                        : 'bg-[var(--bg-paper)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
-                    }`}
-                  >
-                    {preset}%
-                  </button>
-                ))}
-              </div>
+              {/* Presets + Responsive Range Slider (stacked on mobile, side-by-side on md+) */}
+              <div className="grid grid-cols-1 md:grid-cols-12 md:items-center gap-3">
+                {/* 4 Presets */}
+                <div className="grid grid-cols-4 gap-2 md:col-span-5">
+                  {GOAL_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setGoalPct(preset)}
+                      className={`min-h-[42px] rounded-full text-xs font-bold tnum border transition-colors ${
+                        settings.attendanceGoal === preset
+                          ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)]'
+                          : 'bg-[var(--bg-paper)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
+                      }`}
+                    >
+                      {preset}%
+                    </button>
+                  ))}
+                </div>
 
-              {/* Full-Width Responsive Range Slider (30% - 100%) */}
-              <div
-                data-no-tab-swipe
-                className="rounded-[18px] bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-4 pt-3.5 pb-2.5 space-y-2"
-              >
-                <input
-                  type="range"
-                  min={30}
-                  max={100}
-                  value={settings.attendanceGoal}
-                  onChange={(e) => setGoalPct(Number(e.target.value))}
-                  aria-label="Slide attendance target"
-                  style={{ ['--range-pct' as string]: `${goalRangePct}%` }}
-                  className="goal-range"
-                />
-                <div className="flex items-center justify-between text-[10px] font-semibold tnum text-[var(--text-mute)]">
-                  <span>30%</span>
-                  <span>75%</span>
-                  <span>100%</span>
+                {/* Full-Width Responsive Range Slider (30% - 100%, exact tick & thumb alignment) */}
+                <div
+                  data-no-tab-swipe
+                  className="md:col-span-7 rounded-[18px] bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-4 pt-3.5 pb-2.5 space-y-2"
+                >
+                  <input
+                    type="range"
+                    min={30}
+                    max={100}
+                    value={settings.attendanceGoal}
+                    onChange={(e) => setGoalPct(Number(e.target.value))}
+                    aria-label="Slide attendance target"
+                    style={{ ['--range-fill' as string]: goalRangeFill }}
+                    className="goal-range"
+                  />
+                  <div className="relative h-4 text-[10px] font-semibold tnum text-[var(--text-mute)]">
+                    <span className="absolute left-0 top-0">30%</span>
+                    <span
+                      className="absolute top-0 -translate-x-1/2"
+                      style={{ left: 'calc(64.2857% - 3.14px)' }}
+                    >
+                      75%
+                    </span>
+                    <span className="absolute right-0 top-0">100%</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1062,6 +1073,32 @@ export function HubView({
                 <span>{verifyingPortal ? 'Verifying…' : 'Verify'}</span>
               </button>
             </div>
+
+            {/* Full Semester Rebuild Escape Hatch */}
+            {onFullRebuild && (
+              <div className="spine-inset p-4 border border-[var(--border-rule)] md:col-span-2 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-sm font-bold text-[var(--text-ink)]">
+                    Full Rebuild
+                  </div>
+                  <div className="text-xs text-[var(--text-mute)]">
+                    Re-fetch entire semester attendance history, timetable &amp; portal modules
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onFullRebuild}
+                  disabled={isSyncing}
+                  className="spine-control shrink-0 min-h-[38px] px-4 py-2 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-2 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 text-[var(--brand-spine)] ${isSyncing ? 'animate-spin' : ''}`}
+                  />
+                  <span>{isSyncing ? 'Syncing…' : 'Rebuild'}</span>
+                </button>
+              </div>
+            )}
 
             {/* Desktop Keyboard Shortcuts Reference (Shown only on laptop/desktop >= 1024px) */}
             <div className="hidden lg:block spine-inset p-4 sm:p-5 border border-[var(--border-rule)] md:col-span-2 space-y-3">

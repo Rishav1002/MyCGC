@@ -24,6 +24,7 @@ import {
   buildDateRangeIso,
   countMissingDates,
   deriveSubjectsAndTrend,
+  getRecentDeltaDates,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import {
@@ -39,10 +40,12 @@ import {
   DEFAULT_SETTINGS,
   loadCachedDateLogs,
   loadCachedSnapshot,
+  loadLastFullSyncAt,
   loadSealedSessionToken,
   loadSettings,
   saveCachedDateLogs,
   saveCachedSnapshot,
+  saveLastFullSyncAt,
   saveSettings,
 } from '@/lib/storage';
 import { applyDocumentTheme } from '@/lib/theme';
@@ -112,7 +115,8 @@ const SUBPAGE_TITLES: Partial<Record<NavPage, string>> = {
   settings: 'Settings',
 };
 
-const BATCH_CHUNK_SIZE = 5;
+const BATCH_CHUNK_SIZE = 10;
+const FULL_SYNC_STALE_MS = 24 * 60 * 60 * 1000;
 
 function mergeSnapshotWithPrevious(
   fresh: PortalSnapshot,
@@ -143,6 +147,28 @@ function mergeSnapshotWithPrevious(
       };
 
   const keepProfile = preserve('profile', Object.keys(prev.profile.academic).length > 0);
+  const preserveWeekly = preserve('weeklyRoutine', prev.weeklyRoutine.length > 0);
+
+  // Backfill rooms/faculty into preserved weeklyRoutine from fresh dailyRoutine on quick syncs
+  const weeklyRoutine = preserveWeekly
+    ? prev.weeklyRoutine.map((slot) => {
+        const dailyMatch = fresh.dailyRoutine.find(
+          (d) =>
+            d.dayIndex === slot.dayIndex &&
+            d.subjectShort.toUpperCase() === slot.subjectShort.toUpperCase() &&
+            d.startMins === slot.startMins,
+        );
+        if (!dailyMatch) return slot;
+        return {
+          ...slot,
+          room: dailyMatch.room || slot.room,
+          faculty:
+            dailyMatch.faculty && dailyMatch.faculty.length > (slot.faculty?.length ?? 0)
+              ? dailyMatch.faculty
+              : slot.faculty,
+        };
+      })
+    : fresh.weeklyRoutine;
 
   return {
     ...fresh,
@@ -166,9 +192,7 @@ function mergeSnapshotWithPrevious(
     chartData: preserve('chartData', prev.chartData.subjects.length > 0)
       ? prev.chartData
       : fresh.chartData,
-    weeklyRoutine: preserve('weeklyRoutine', prev.weeklyRoutine.length > 0)
-      ? prev.weeklyRoutine
-      : fresh.weeklyRoutine,
+    weeklyRoutine,
     dailyRoutine: preserve('dailyRoutine', prev.dailyRoutine.length > 0)
       ? prev.dailyRoutine
       : fresh.dailyRoutine,
@@ -270,6 +294,7 @@ export function PortalShell() {
   const [notifAcked, setNotifAcked] = useState(false);
 
   const [syncStage, setSyncStage] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [syncBannerError, setSyncBannerError] = useState<string | null>(null);
   const [sessionExpiredBanner, setSessionExpiredBanner] = useState(false);
@@ -315,6 +340,7 @@ export function PortalShell() {
   const syncWholePortal = useCallback(
     async (
       options: {
+        mode?: 'quick' | 'full';
         forceRebuild?: boolean;
         onlyHistoryIfEmpty?: boolean;
         existingSnap?: PortalSnapshot;
@@ -330,7 +356,8 @@ export function PortalShell() {
       syncInFlightRef.current = true;
 
       const {
-        forceRebuild = true,
+        mode = 'quick',
+        forceRebuild = false,
         onlyHistoryIfEmpty = false,
         existingSnap,
         semesterStart = settings.semesterStart,
@@ -339,21 +366,32 @@ export function PortalShell() {
       setSyncBannerError(null);
       setSessionExpiredBanner(false);
       setSyncToast(null);
+      setIsSyncing(true);
 
       try {
         const headers = await getPortalHeaders();
         let baseSnap = existingSnap ?? snapshotRef.current;
         let moduleStatus: Partial<SyncModuleStatus> | undefined;
 
+        const lastFullTs = loadLastFullSyncAt();
+        const missingCoreData =
+          !baseSnap ||
+          (baseSnap.weeklyRoutine.length === 0 && baseSnap.academic.subjects.length === 0);
+        const staleFullData = !lastFullTs || Date.now() - lastFullTs > FULL_SYNC_STALE_MS;
+        const effectiveMode: 'quick' | 'full' =
+          mode === 'full' || forceRebuild || missingCoreData || staleFullData ? 'full' : 'quick';
+
         if (!onlyHistoryIfEmpty || !baseSnap) {
-          setSyncStage('Syncing ERP portal…');
-          setBatchProgress(null);
+          if (effectiveMode === 'full') {
+            setSyncStage('Syncing ERP portal…');
+            setBatchProgress(null);
+          }
 
           const res = await fetch('/api/portal/sync', {
             method: 'POST',
             credentials: 'same-origin',
             headers,
-            body: JSON.stringify({}),
+            body: JSON.stringify({ mode: effectiveMode }),
           });
           if (res.status === 401) {
             if (!baseSnap) {
@@ -376,6 +414,9 @@ export function PortalShell() {
           baseSnap = mergeSnapshotWithPrevious(data.snapshot, baseSnap ?? null, moduleStatus);
           setSnapshot(baseSnap);
           await saveCachedSnapshot(baseSnap);
+          if (effectiveMode === 'full') {
+            saveLastFullSyncAt(data.snapshot.syncedAt);
+          }
         }
 
         const todayIso = toLocalIsoDate();
@@ -383,9 +424,12 @@ export function PortalShell() {
         const cachedLogs = await loadCachedDateLogs();
         const existingLogs = { ...cachedLogs, ...baseSnap.dateLogs };
 
-        // Sync newest dates first; keep existing cache intact so interrupted rebuilds never erase history
+        // Quick sync fetches missing dates + a rolling 4-day window; full rebuild fetches entire semester
+        const recentWindow = new Set(getRecentDeltaDates(todayIso, 4));
         const targetDates = (
-          forceRebuild ? allDates : allDates.filter((d) => !(d in existingLogs))
+          forceRebuild
+            ? allDates
+            : allDates.filter((d) => !(d in existingLogs) || recentWindow.has(d))
         ).reverse();
 
         const accumulated: PortalSnapshot['dateLogs'] = { ...existingLogs };
@@ -430,7 +474,7 @@ export function PortalShell() {
               dirtySinceFlush = true;
               const chunkIndex = Math.floor(i / BATCH_CHUNK_SIZE);
               const isLastChunk = i + BATCH_CHUNK_SIZE >= datesToFetch.length;
-              if (chunkIndex % 4 === 3 || isLastChunk) {
+              if (chunkIndex % 2 === 1 || isLastChunk) {
                 dirtySinceFlush = false;
                 await saveCachedDateLogs(accumulated);
                 setSnapshot((prev) =>
@@ -445,12 +489,15 @@ export function PortalShell() {
         };
 
         if (targetDates.length > 0) {
-          setSyncStage('Syncing lecture history…');
-          setBatchProgress({ done: 0, total: targetDates.length });
-          await runChunks(targetDates, true);
+          const showHistoryBar = effectiveMode === 'full' || targetDates.length > 10;
+          if (showHistoryBar) {
+            setSyncStage('Syncing lecture history…');
+            setBatchProgress({ done: 0, total: targetDates.length });
+          }
+          await runChunks(targetDates, showHistoryBar);
 
           if (!sessionDropped && failedDateSet.size > 0 && failedDateSet.size <= 20) {
-            setSyncStage('Retrying missed dates…');
+            if (showHistoryBar) setSyncStage('Retrying missed dates…');
             await runChunks(Array.from(failedDateSet), false);
           }
         }
@@ -462,11 +509,17 @@ export function PortalShell() {
         };
         setSnapshot(completedSnap);
         await saveCachedSnapshot(completedSnap);
-        triggerEntranceReplay(activePageRef.current);
+        if (effectiveMode === 'full') {
+          triggerEntranceReplay(activePageRef.current);
+        }
 
         const remainingMissing = countMissingDates(accumulated, semesterStart, todayIso);
         const hasPartialModules = moduleStatus
-          ? Object.values(moduleStatus).some((ok) => ok === false)
+          ? effectiveMode === 'full'
+            ? Object.values(moduleStatus).some((ok) => ok === false)
+            : moduleStatus.chartData === false ||
+              moduleStatus.dailyRoutine === false ||
+              moduleStatus.notices === false
           : false;
 
         if (!sessionDropped && (failedDateSet.size > 0 || remainingMissing > 0 || hasPartialModules)) {
@@ -485,6 +538,7 @@ export function PortalShell() {
         );
       } finally {
         syncInFlightRef.current = false;
+        setIsSyncing(false);
         setSyncStage(null);
         setBatchProgress(null);
       }
@@ -651,9 +705,10 @@ export function PortalShell() {
       setSnapshot(activeSnap);
       setHydrated(true);
 
+      let justLoggedInFlag = false;
       try {
-        const justLoggedIn = sessionStorage.getItem('cgc_mate_just_logged_in') === '1';
-        if (justLoggedIn) {
+        justLoggedInFlag = sessionStorage.getItem('cgc_mate_just_logged_in') === '1';
+        if (justLoggedInFlag) {
           sessionStorage.removeItem('cgc_mate_just_logged_in');
           triggerEntranceReplay(activePageRef.current);
         } else if (syncEpochRef.current === 0) {
@@ -675,9 +730,19 @@ export function PortalShell() {
         (d) => !(d in activeSnap.dateLogs),
       ).length;
 
-      if (savedSettings.autoRefreshOnOpen) {
+      if (justLoggedInFlag) {
         autoSyncedOnMountRef.current = true;
         void syncWholePortalRef.current({
+          mode: 'full',
+          forceRebuild: true,
+          onlyHistoryIfEmpty: true,
+          existingSnap: activeSnap,
+          semesterStart: savedSettings.semesterStart,
+        });
+      } else if (savedSettings.autoRefreshOnOpen) {
+        autoSyncedOnMountRef.current = true;
+        void syncWholePortalRef.current({
+          mode: 'quick',
           forceRebuild: false,
           onlyHistoryIfEmpty: false,
           existingSnap: activeSnap,
@@ -686,6 +751,7 @@ export function PortalShell() {
       } else if (missingDatesCount > 0) {
         autoSyncedOnMountRef.current = true;
         void syncWholePortalRef.current({
+          mode: 'quick',
           forceRebuild: false,
           onlyHistoryIfEmpty: true,
           existingSnap: activeSnap,
@@ -904,7 +970,7 @@ export function PortalShell() {
       } else if (e.key.toLowerCase() === 't') {
         toggleLightDark();
       } else if (e.key.toLowerCase() === 'r') {
-        void syncWholePortal({ forceRebuild: true });
+        void syncWholePortal({ mode: 'quick', forceRebuild: false });
       } else if (e.key.toLowerCase() === 's') {
         navigateTo('settings');
       } else if (e.key.toLowerCase() === 'm') {
@@ -1305,7 +1371,7 @@ export function PortalShell() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => void syncWholePortal({ forceRebuild: false })}
+                  onClick={() => void syncWholePortal({ mode: 'quick', forceRebuild: false })}
                   className="font-bold underline"
                 >
                   Retry
@@ -1421,9 +1487,10 @@ export function PortalShell() {
               onSelectSection={navigateTo}
               onOpenLogin={() => router.push('/login')}
               onLogout={() => void handleLogout()}
-              isSyncing={Boolean(syncStage)}
+              isSyncing={isSyncing}
               syncToast={syncToast}
-              onSyncNow={() => void syncWholePortal({ forceRebuild: true })}
+              onSyncNow={() => void syncWholePortal({ mode: 'quick', forceRebuild: false })}
+              onFullRebuild={() => void syncWholePortal({ mode: 'full', forceRebuild: true })}
               verifyingPortal={verifyingPortal}
               verifyMessage={verifyMessage}
               onVerifyPortal={() => void handleVerifyPortal()}

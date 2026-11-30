@@ -5,6 +5,7 @@ import { CalendarDays, Clock, LayoutGrid, List, MapPin, UserRound } from 'lucide
 import {
   buildFacultyDirectory,
   getNextRoutineSlot,
+  normalizeLectureKind,
   resolveFacultyName,
 } from '@/lib/attendance-math';
 import type { PortalSnapshot, RoutineSlot } from '@/types/portal';
@@ -36,6 +37,34 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
   const [viewMode, setViewMode] = useState<'cards' | 'grid'>('cards');
 
   const facultyDir = useMemo(() => buildFacultyDirectory(snapshot), [snapshot]);
+
+  // Backfill missing weeklyRoutine rooms from matching dailyRoutine or same-subject slots
+  const resolveRoom = useMemo(() => {
+    const exactMap = new Map<string, string>();
+    const kindMap = new Map<string, string>();
+    const subMap = new Map<string, string>();
+    for (const s of [...snapshot.dailyRoutine, ...snapshot.weeklyRoutine]) {
+      const r = s.room?.trim();
+      if (!r || /^(?:-|n\/a|tba)$/i.test(r)) continue;
+      const code = s.subjectShort.trim().toUpperCase();
+      const kind = normalizeLectureKind(s.lectureType);
+      exactMap.set(`${s.dayIndex}|${code}|${s.startMins}`, r);
+      if (!kindMap.has(`${code}|${kind}`)) kindMap.set(`${code}|${kind}`, r);
+      if (!subMap.has(code)) subMap.set(code, r);
+    }
+    return (slot: RoutineSlot): string => {
+      const own = slot.room?.trim();
+      if (own && !/^(?:-|n\/a|tba)$/i.test(own)) return own;
+      const code = slot.subjectShort.trim().toUpperCase();
+      const kind = normalizeLectureKind(slot.lectureType);
+      return (
+        exactMap.get(`${slot.dayIndex}|${code}|${slot.startMins}`) ||
+        kindMap.get(`${code}|${kind}`) ||
+        subMap.get(code) ||
+        ''
+      );
+    };
+  }, [snapshot.dailyRoutine, snapshot.weeklyRoutine]);
 
   const daySlots = useMemo<RoutineSlot[]>(() => {
     const base = snapshot.weeklyRoutine.filter((s) => s.dayIndex === selectedDay);
@@ -218,7 +247,7 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                     <div className="md:col-span-4 pt-2 border-t border-[var(--border-subtle)] md:border-0 md:pt-0 flex flex-wrap md:flex-col md:items-end justify-between gap-1.5 text-xs">
                       <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-ink)]">
                         <MapPin className="h-3.5 w-3.5 text-[var(--text-mute)] shrink-0" />
-                        {slot.room || 'Room TBA'}
+                        {resolveRoom(slot) || '—'}
                       </span>
                       <span className="inline-flex items-center gap-1 text-[var(--text-mute)]">
                         <UserRound className="h-3.5 w-3.5 shrink-0" />
@@ -295,7 +324,7 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                                         {m.subjectShort}
                                       </div>
                                       <div className="truncate text-[11px] text-[var(--text-mute)]">
-                                        {m.room || 'TBA'}
+                                        {resolveRoom(m) || '—'}
                                       </div>
                                     </div>
                                   </div>
