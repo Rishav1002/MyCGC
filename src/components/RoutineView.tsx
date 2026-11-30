@@ -7,6 +7,7 @@ import {
   getNextRoutineSlot,
   normalizeLectureKind,
   resolveFacultyName,
+  sanitizeFacultyName,
 } from '@/lib/attendance-math';
 import { toTitleCase } from '@/lib/format';
 import type { PortalSnapshot, RoutineSlot } from '@/types/portal';
@@ -222,15 +223,17 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                   ? slot.subjectName
                   : toTitleCase(slot.subjectName);
 
-              const resolvedFac = resolveFacultyName(
-                slot.subjectShort,
-                slot.faculty,
-                facultyDir,
-                undefined,
-                slot.subjectName,
+              const resolvedFac = sanitizeFacultyName(
+                resolveFacultyName(
+                  slot.subjectShort,
+                  slot.faculty,
+                  facultyDir,
+                  undefined,
+                  slot.subjectName,
+                ),
               );
               const facultyDisplay =
-                resolvedFac && resolvedFac !== 'Faculty' ? resolvedFac : 'Faculty pending';
+                resolvedFac && resolvedFac !== 'Faculty' ? resolvedFac : '';
 
               return (
                 <div key={`${slot.dayIndex}-${slot.index}-${slot.timeRange}-${slot.subjectShort}`}>
@@ -300,10 +303,12 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                           <MapPin className="h-3.5 w-3.5 text-[var(--brand-spine)] shrink-0" />
                           <span>{resolveRoom(slot) || '—'}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1.5 min-w-0" title={facultyDisplay}>
-                          <User className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{facultyDisplay}</span>
-                        </span>
+                        {facultyDisplay && (
+                          <span className="inline-flex items-center gap-1.5 min-w-0" title={facultyDisplay}>
+                            <User className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{facultyDisplay}</span>
+                          </span>
+                        )}
                       </div>
                     </article>
                   </div>

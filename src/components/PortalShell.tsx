@@ -25,6 +25,7 @@ import {
   countMissingDates,
   deriveSubjectsAndTrend,
   getRecentDeltaDates,
+  sanitizeFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import {
@@ -138,11 +139,12 @@ function mergeRoutineByDay(
   for (const s of prevWeekly) {
     const k = s.subjectShort.trim().toUpperCase();
     const cur = prevMetaBySub.get(k);
+    const cleanFac = sanitizeFacultyName(s.faculty);
     prevMetaBySub.set(k, {
       room: s.room || cur?.room || '',
       faculty:
-        s.faculty && s.faculty.length > (cur?.faculty.length ?? 0)
-          ? s.faculty
+        cleanFac && cleanFac.length > (cur?.faculty.length ?? 0)
+          ? cleanFac
           : cur?.faculty || '',
     });
   }
@@ -150,13 +152,14 @@ function mergeRoutineByDay(
   const enrichList = (list: PortalSnapshot['weeklyRoutine']) =>
     list.map((s) => {
       const prevMeta = prevMetaBySub.get(s.subjectShort.trim().toUpperCase());
+      const cleanCur = sanitizeFacultyName(s.faculty);
       return {
         ...s,
         room: s.room || prevMeta?.room || '',
         faculty:
-          prevMeta?.faculty && prevMeta.faculty.length > (s.faculty?.length ?? 0)
+          prevMeta?.faculty && prevMeta.faculty.length > cleanCur.length
             ? prevMeta.faculty
-            : s.faculty,
+            : cleanCur,
       };
     });
 

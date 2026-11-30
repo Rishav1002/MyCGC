@@ -14,6 +14,7 @@ import {
   countMissingDates,
   normalizeLectureKind,
   resolveFacultyName,
+  sanitizeFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import type { TrendPoint } from '@/lib/attendance-math';
@@ -296,12 +297,14 @@ export function AttendanceView({
       const matched = matchIdx >= 0 ? dayLogs[matchIdx] : null;
       if (matchIdx >= 0) usedLogIndices.add(matchIdx);
 
-      const resolvedFaculty = resolveFacultyName(
-        slot.subjectShort,
-        matched?.facultyInitials || slot.faculty || '',
-        facultyDirectory,
-        undefined,
-        slot.subjectName,
+      const resolvedFaculty = sanitizeFacultyName(
+        resolveFacultyName(
+          slot.subjectShort,
+          matched?.facultyInitials || slot.faculty || '',
+          facultyDirectory,
+          undefined,
+          slot.subjectName,
+        ),
       );
 
       rows.push({
@@ -321,10 +324,12 @@ export function AttendanceView({
     dayLogs.forEach((log, li) => {
       if (usedLogIndices.has(li)) return;
       const short = log.subjectShort.trim().toUpperCase();
-      const resolvedFaculty = resolveFacultyName(
-        log.subjectShort,
-        log.facultyInitials || '',
-        facultyDirectory,
+      const resolvedFaculty = sanitizeFacultyName(
+        resolveFacultyName(
+          log.subjectShort,
+          log.facultyInitials || '',
+          facultyDirectory,
+        ),
       );
       rows.push({
         key: `${activeDate}-extra-${log.index}-${li}-${short}`,

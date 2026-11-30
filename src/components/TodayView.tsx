@@ -17,6 +17,7 @@ import {
   computeExamStats,
   getNextRoutineSlot,
   resolveFacultyName,
+  sanitizeFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import { formatDateDdMmYyyy, formatFeeType, formatPct } from '@/lib/format';
@@ -422,17 +423,20 @@ export function TodayView({
                                 <MapPin className="h-3.5 w-3.5" />
                                 {slot.room || '—'}
                               </span>
-                              {slot.faculty && (
-                                <span>
-                                  {resolveFacultyName(
+                              {(() => {
+                                const liveFac = sanitizeFacultyName(
+                                  resolveFacultyName(
                                     slot.subjectShort,
                                     slot.faculty,
                                     facultyDir,
                                     undefined,
                                     slot.subjectName,
-                                  )}
-                                </span>
-                              )}
+                                  ),
+                                );
+                                return liveFac && liveFac !== 'Faculty' ? (
+                                  <span>{liveFac}</span>
+                                ) : null;
+                              })()}
                             </div>
                           </div>
 

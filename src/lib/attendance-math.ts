@@ -67,7 +67,7 @@ export function getRecentDeltaDates(endIso: string, days = 4): string[] {
   return out;
 }
 
-/** Returns Mon..Sat ISO dates for the week containing baseIsoDate. */
+/** Returns Mon..Sun (all 7 days) ISO dates for the week containing baseIsoDate. */
 export function getWeekWeekdayIsos(baseIsoDate: string): { dayIndex: number; isoDate: string }[] {
   const anchor = new Date(`${baseIsoDate}T12:00:00Z`);
   if (Number.isNaN(anchor.getTime())) return [];
@@ -76,7 +76,7 @@ export function getWeekWeekdayIsos(baseIsoDate: string): { dayIndex: number; iso
   const monday = new Date(anchor);
   monday.setUTCDate(anchor.getUTCDate() + mondayOffset);
   const out: { dayIndex: number; isoDate: string }[] = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 7; i++) {
     const d = new Date(monday);
     d.setUTCDate(monday.getUTCDate() + i);
     out.push({
@@ -218,13 +218,28 @@ export interface TrendPoint {
   total: number;
 }
 
+const INVALID_FACULTY_RE =
+  /weekly\s*lec|tba|n\/a|offline|lecture|syllabus|assignment|download|attendance|subject|course|semester|pending|null|undefined|faculties|faculty\s+name|^[-–—.:\s]+$/i;
+
+/** Rejects ERP column labels/placeholders (e.g. "Weekly Lec.", "TBA", "N/A", "Offline", "Lecture"). */
+export function sanitizeFacultyName(raw?: string | null): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .replace(/^(?:faculty|teacher|instructor|taken\s*by|coordinator)\s*[:\-]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || INVALID_FACULTY_RE.test(cleaned)) return '';
+  if (/^\d+(?:\.\d+)?%?$/.test(cleaned)) return '';
+  return cleaned;
+}
+
 export function isFullFacultyName(name: string): boolean {
-  const cleaned = name.trim();
+  const cleaned = sanitizeFacultyName(name);
   return cleaned.length > 5 && (cleaned.includes(' ') || cleaned.includes('.'));
 }
 
 function normalizeFacultyTitle(name: string): string {
-  return name.replace(/\s+/g, ' ').trim();
+  return sanitizeFacultyName(name);
 }
 
 /** Formats full uppercase ERP faculty names ("MR. VIJAY KUMAR") to Title Case ("Mr. Vijay Kumar"). */
@@ -355,7 +370,7 @@ export function resolveFacultyName(
   const bestFullDirect = directCandidates.find((v) => isFullFacultyName(v));
   if (bestFullDirect) return formatFacultyDisplayName(bestFullDirect);
 
-  const initKey = fallbackInitials.replace(/[^A-Za-z]/g, '').toUpperCase();
+  const initKey = sanitizeFacultyName(fallbackInitials).replace(/[^A-Za-z]/g, '').toUpperCase();
 
   // Check Theory/Lab pair (e.g. APPL <-> APP, FAIL <-> FAI) when initials match or fallback is empty
   const pairedCode = code.endsWith('L') ? code.slice(0, -1) : `${code}L`;
@@ -375,10 +390,9 @@ export function resolveFacultyName(
     }
   }
 
-  const bestAnyDirect = directCandidates[0];
-  return bestAnyDirect
-    ? formatFacultyDisplayName(bestAnyDirect)
-    : fallbackInitials.trim() || 'Faculty';
+  const bestAnyDirect = directCandidates.map((c) => sanitizeFacultyName(c)).find(Boolean);
+  if (bestAnyDirect) return formatFacultyDisplayName(bestAnyDirect);
+  return sanitizeFacultyName(fallbackInitials);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { get, set, del } from 'idb-keyval';
+import { sanitizeFacultyName } from '@/lib/attendance-math';
 import type { LectureLogEntry, PortalSnapshot, UserSettings } from '@/types/portal';
 
 const SNAPSHOT_KEY = 'cgc_pulse_snapshot_v2';
@@ -33,17 +34,21 @@ export function mergeFacultyMaps(
   existing?: Record<string, string> | null,
   incoming?: Record<string, string> | null,
 ): Record<string, string> {
-  const merged: Record<string, string> = { ...(existing || {}) };
-  if (!incoming) return merged;
-  for (const [k, v] of Object.entries(incoming)) {
-    const key = k.trim();
-    const val = v.trim();
-    if (!key || !val) continue;
-    const prev = merged[key];
-    if (!prev || val.length > prev.length) {
-      merged[key] = val;
+  const merged: Record<string, string> = {};
+  const absorb = (source?: Record<string, string> | null) => {
+    if (!source) return;
+    for (const [k, v] of Object.entries(source)) {
+      const key = k.trim();
+      const val = sanitizeFacultyName(v);
+      if (!key || !val) continue;
+      const prev = merged[key];
+      if (!prev || val.length > prev.length) {
+        merged[key] = val;
+      }
     }
-  }
+  };
+  absorb(existing);
+  absorb(incoming);
   return merged;
 }
 
@@ -74,13 +79,25 @@ export async function loadCachedSnapshot(): Promise<PortalSnapshot | null> {
     const snap = await get<PortalSnapshot>(SNAPSHOT_KEY);
     if (!snap) return null;
     const persistedFaculty = loadCachedFacultyMap();
-    if (Object.keys(persistedFaculty).length > 0) {
-      return {
-        ...snap,
-        facultyBySubject: mergeFacultyMaps(persistedFaculty, snap.facultyBySubject),
-      };
-    }
-    return snap;
+    const cleanedFaculty = mergeFacultyMaps(persistedFaculty, snap.facultyBySubject);
+    return {
+      ...snap,
+      weeklyRoutine: snap.weeklyRoutine.map((s) => ({
+        ...s,
+        faculty: sanitizeFacultyName(s.faculty),
+      })),
+      dailyRoutine: snap.dailyRoutine.map((s) => ({
+        ...s,
+        faculty: sanitizeFacultyName(s.faculty),
+      })),
+      academic: {
+        ...snap.academic,
+        subjects: snap.academic.subjects.map((sub) =>
+          sub.faculty ? { ...sub, faculty: sanitizeFacultyName(sub.faculty) || undefined } : sub,
+        ),
+      },
+      ...(Object.keys(cleanedFaculty).length > 0 ? { facultyBySubject: cleanedFaculty } : {}),
+    };
   } catch {
     return null;
   }

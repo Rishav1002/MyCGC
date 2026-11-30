@@ -40,6 +40,7 @@ import {
   getWeekWeekdayIsos,
   isFullFacultyName,
   normalizeLectureKind,
+  sanitizeFacultyName,
 } from '@/lib/attendance-math';
 import type {
   AssignmentItem,
@@ -261,13 +262,13 @@ export async function POST(req: Request) {
     absorbHtmlFaculty(attRes.text);
     absorbHtmlFaculty(validAcademicRes?.text);
 
-    // Fetch ALL remaining Mon..Sat weekdays of the current week from TimeTable.aspx during Full Sync
+    // Fetch ALL remaining Mon..Sun weekdays of the current week from TimeTable.aspx during Full Sync
     // using bounded concurrency (4 workers) + sequential chained-ViewState fallback for any mismatch.
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const allWeekDailySlots: RoutineSlot[] = [...dailyRoutine];
     if (syncMode === 'full' && validDailyTtRes) {
       let ttInputs = extractHiddenInputs(validDailyTtRes.text);
-      const otherWeekdays = getWeekWeekdayIsos(todayIso).filter(
+      const otherDays = getWeekWeekdayIsos(todayIso).filter(
         (w) => w.dayIndex !== istNow.dayIndex,
       );
 
@@ -287,10 +288,10 @@ export async function POST(req: Request) {
         return ttForm;
       };
 
-      if (ttInputs['__VIEWSTATE'] && otherWeekdays.length > 0) {
-        const retryWeekdays: typeof otherWeekdays = [];
+      if (ttInputs['__VIEWSTATE'] && otherDays.length > 0) {
+        const retryWeekdays: typeof otherDays = [];
 
-        await mapWithConcurrency(otherWeekdays, 4, async (w) => {
+        await mapWithConcurrency(otherDays, 4, async (w) => {
           const dayRes = await fetchWithJar(jar, `${BASE}/TimeTable.aspx`, {
             method: 'POST',
             headers: {
@@ -368,14 +369,14 @@ export async function POST(req: Request) {
       : { totalAssignments: 0, submittedAssignments: 0, subjects: [], recentContent: [], assignments: [], syllabi: [] };
     const econtentNotes = validEcontentRes ? parseEcontentPage(validEcontentRes.text) : [];
 
-    // Bounded-concurrency (4 workers) subject detail fetches with 6.5s per-subject soft limit
+    // Bounded-concurrency (5 workers) subject detail fetches with 6.5s per-subject soft limit
     const detailTargets =
       syncMode === 'full'
-        ? academic.subjects.filter((s) => s.detailUrl && s.detailUrl !== '#').slice(0, 12)
+        ? academic.subjects.filter((s) => s.detailUrl && s.detailUrl !== '#').slice(0, 24)
         : [];
 
     const subjectDetailResults = detailTargets.length
-      ? await mapWithConcurrency(detailTargets, 4, (sub) =>
+      ? await mapWithConcurrency(detailTargets, 5, (sub) =>
           Promise.race([
             fetchWithJar(jar, sub.detailUrl, {
               headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
@@ -428,38 +429,43 @@ export async function POST(req: Request) {
     const roomBySubKind = new Map<string, string>();
     const roomBySub = new Map<string, string>();
     const facultyBySubject: Record<string, string> = {};
+    const facultyPriority = new Map<string, number>();
 
-    const recordFullFaculty = (rawKey: string | undefined, rawFac: string | undefined) => {
+    const recordFullFaculty = (
+      rawKey: string | undefined,
+      rawFac: string | undefined,
+      priority: number,
+    ) => {
       if (!rawKey || !rawFac) return;
-      const cleanFac = rawFac.replace(/\s+/g, ' ').trim();
-      if (!isFullFacultyName(cleanFac)) return;
+      const cleanFac = sanitizeFacultyName(rawFac);
+      if (!cleanFac || !isFullFacultyName(cleanFac)) return;
       const formatted = formatFacultyDisplayName(cleanFac);
       const key = rawKey.trim().replace(/\s+/g, ' ').toUpperCase();
       if (!key) return;
+      const prevRank = facultyPriority.get(key) ?? 99;
       const prev = facultyBySubject[key];
-      if (!prev || formatted.length > prev.length) {
+      if (!prev || priority < prevRank || (priority === prevRank && formatted.length > prev.length)) {
         facultyBySubject[key] = formatted;
+        facultyPriority.set(key, priority);
       }
     };
 
-    for (const [k, v] of Object.entries(extraHtmlFaculty)) {
-      recordFullFaculty(k, v);
+    // Priority 1: StudentMasterTimeTable.aspx (a[id$="_LinkButton3"] title across Mon..Sun)
+    for (const w of weeklyRoutine) {
+      const code = w.subjectShort.trim().toUpperCase();
+      recordFullFaculty(code, w.faculty, 1);
+      recordFullFaculty(courseCodeByShort.get(code), w.faculty, 1);
+      recordFullFaculty(nameByShort.get(code) || w.subjectName, w.faculty, 1);
     }
 
-    for (const sub of academic.subjects) {
-      if (!sub.faculty) continue;
-      recordFullFaculty(sub.shortCode, sub.faculty);
-      recordFullFaculty(sub.courseCode, sub.faculty);
-      recordFullFaculty(sub.fullName, sub.faculty);
-    }
-
+    // Priority 2: TimeTable.aspx (td.four across Mon..Sun) + Dashboard.aspx table
     for (const d of allWeekDailySlots) {
       const code = d.subjectShort.trim().toUpperCase();
       if (!code) continue;
       const kind = normalizeLectureKind(d.lectureType);
-      recordFullFaculty(code, d.faculty);
-      recordFullFaculty(courseCodeByShort.get(code), d.faculty);
-      recordFullFaculty(nameByShort.get(code) || d.subjectName, d.faculty);
+      recordFullFaculty(code, d.faculty, 2);
+      recordFullFaculty(courseCodeByShort.get(code), d.faculty, 2);
+      recordFullFaculty(nameByShort.get(code) || d.subjectName, d.faculty, 2);
       if (d.room) {
         roomByDaySubStart.set(`${d.dayIndex}|${code}|${d.startMins}`, d.room);
         if (!roomByDaySub.has(`${d.dayIndex}|${code}`)) roomByDaySub.set(`${d.dayIndex}|${code}`, d.room);
@@ -467,19 +473,29 @@ export async function POST(req: Request) {
         if (!roomBySub.has(code)) roomBySub.set(code, d.room);
       }
     }
-
-    for (const w of weeklyRoutine) {
-      const code = w.subjectShort.trim().toUpperCase();
-      recordFullFaculty(code, w.faculty);
-      recordFullFaculty(courseCodeByShort.get(code), w.faculty);
-      recordFullFaculty(nameByShort.get(code) || w.subjectName, w.faculty);
+    for (const [code, fac] of Object.entries(dash.todayFacultyBySubject)) {
+      recordFullFaculty(code, fac, 2);
+      recordFullFaculty(courseCodeByShort.get(code), fac, 2);
+      recordFullFaculty(nameByShort.get(code), fac, 2);
     }
 
+    // Priority 3: StudentSubjectDetails.aspx?MyPara=... + StudentHome.aspx
+    for (const sub of academic.subjects) {
+      if (!sub.faculty) continue;
+      recordFullFaculty(sub.shortCode, sub.faculty, 3);
+      recordFullFaculty(sub.courseCode, sub.faculty, 3);
+      recordFullFaculty(sub.fullName, sub.faculty, 3);
+    }
+
+    // Priority 4: General HTML faculty legend tables & lecture logs
+    for (const [k, v] of Object.entries(extraHtmlFaculty)) {
+      recordFullFaculty(k, v, 4);
+    }
     for (const l of [...attParsed.todayLectures, ...attParsed.yesterdayLectures]) {
       const code = l.subjectShort.trim().toUpperCase();
-      recordFullFaculty(code, l.facultyInitials);
-      recordFullFaculty(courseCodeByShort.get(code), l.facultyInitials);
-      recordFullFaculty(nameByShort.get(code), l.facultyInitials);
+      recordFullFaculty(code, l.facultyInitials, 4);
+      recordFullFaculty(courseCodeByShort.get(code), l.facultyInitials, 4);
+      recordFullFaculty(nameByShort.get(code), l.facultyInitials, 4);
     }
 
     const pickFacultyForCode = (code: string, current: string, fullSubjectName?: string): string => {
@@ -490,8 +506,9 @@ export async function POST(req: Request) {
         facultyBySubject[code] ||
         (fName ? facultyBySubject[fName] : undefined);
       if (fromMap) return fromMap;
-      if (isFullFacultyName(current)) return formatFacultyDisplayName(current);
-      return current;
+      const sanitized = sanitizeFacultyName(current);
+      if (isFullFacultyName(sanitized)) return formatFacultyDisplayName(sanitized);
+      return sanitized;
     };
 
     const weeklyByDay = new Map<number, RoutineSlot[]>();

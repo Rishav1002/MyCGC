@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronDown, Minus, Plus, RotateCcw, SlidersHorizontal, User } from 'lucide-react';
-import { computeAttendanceStats } from '@/lib/attendance-math';
+import { computeAttendanceStats, sanitizeFacultyName } from '@/lib/attendance-math';
 import { formatPct, toTitleCase } from '@/lib/format';
 import type { AttendanceStatus, SubjectAttendance } from '@/types/portal';
 
@@ -132,6 +132,8 @@ export function SubjectCard({
       ? subject.fullName.trim()
       : toTitleCase(subject.fullName);
 
+  const facultyLabel = sanitizeFacultyName(subject.faculty);
+
   return (
     <article
       id={`subject-card-${subject.shortCode}`}
@@ -175,14 +177,16 @@ export function SubjectCard({
           </div>
         </div>
 
-        {/* Row 3: Full Faculty Name */}
-        <div
-          className="flex items-center gap-1.5 text-[12px] text-[var(--text-mute)] min-w-0"
-          title={subject.faculty || 'Faculty pending'}
-        >
-          <User className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{subject.faculty || 'Faculty pending'}</span>
-        </div>
+        {/* Row 3: Faculty Name (omitted cleanly when unavailable) */}
+        {facultyLabel && (
+          <div
+            className="flex items-center gap-1.5 text-[12px] text-[var(--text-mute)] min-w-0"
+            title={facultyLabel}
+          >
+            <User className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{facultyLabel}</span>
+          </div>
+        )}
       </div>
 
       {/* Row 4: Progress Meter, Stats & What-if */}
