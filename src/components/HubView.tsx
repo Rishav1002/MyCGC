@@ -238,7 +238,7 @@ export function HubView({
               type="button"
               onClick={onSyncNow}
               disabled={isSyncing}
-              className="w-full min-[360px]:w-auto min-h-[38px] rounded-full bg-[#F08A38] px-4 py-2 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-60 transition-opacity shrink-0 shadow-[0_6px_18px_-4px_rgba(240,138,56,0.45)]"
+              className="w-full min-[360px]:w-auto min-h-[38px] rounded-full bg-[var(--brand-spine)] px-4 py-2 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-60 transition-opacity shrink-0 shadow-[0_6px_18px_-4px_rgba(240,138,56,0.45)]"
             >
               {isSyncing ? (
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -312,40 +312,45 @@ export function HubView({
       {/* FEES */}
       {section === 'fees' && (
         <div className="space-y-4">
-          <div className="spine-card p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
+          <div className="spine-card p-4 sm:p-6 space-y-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
                 <div className="text-xs text-[var(--text-mute)]">Pending balance</div>
                 <div
-                  className="text-3xl font-bold font-display tnum"
+                  className="text-2xl sm:text-3xl font-bold font-display tnum truncate"
                   style={{
                     color: feeStats.pendingSum > 0 ? 'var(--status-warn)' : 'var(--status-safe)',
                   }}
                 >
                   ₹{feeStats.pendingSum.toLocaleString('en-IN')}
                 </div>
-                <div className="mt-1 tnum text-xs text-[var(--text-secondary)]">
-                  Paid ₹{feeStats.paidSum.toLocaleString('en-IN')} / ₹
-                  {feeStats.total.toLocaleString('en-IN')} ({formatPct(feeStats.paidPct)}%)
-                </div>
               </div>
 
-              <div className="spine-segment">
+              <div className="spine-segment shrink-0 whitespace-nowrap">
                 <button
                   type="button"
                   onClick={() => setFeeTab('pending')}
-                  className={`spine-seg-btn ${feeTab === 'pending' ? 'active' : ''}`}
+                  className={`spine-seg-btn !px-2.5 !py-1 !text-[11px] sm:!px-3.5 sm:!py-1.5 sm:!text-xs ${
+                    feeTab === 'pending' ? 'active' : ''
+                  }`}
                 >
                   Pending ({feeStats.pending.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => setFeeTab('paid')}
-                  className={`spine-seg-btn ${feeTab === 'paid' ? 'active' : ''}`}
+                  className={`spine-seg-btn !px-2.5 !py-1 !text-[11px] sm:!px-3.5 sm:!py-1.5 sm:!text-xs ${
+                    feeTab === 'paid' ? 'active' : ''
+                  }`}
                 >
                   Paid ({feeStats.paid.length})
                 </button>
               </div>
+            </div>
+
+            <div className="tnum text-xs text-[var(--text-secondary)]">
+              Paid ₹{feeStats.paidSum.toLocaleString('en-IN')} / ₹
+              {feeStats.total.toLocaleString('en-IN')} ({formatPct(feeStats.paidPct)}%)
             </div>
 
             <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-inset)]">
@@ -353,7 +358,7 @@ export function HubView({
                 className="bar-fill h-full rounded-full"
                 style={{
                   transform: `scaleX(${Math.max(0.03, feeStats.paidPct / 100)})`,
-                  backgroundColor: 'var(--status-safe)',
+                  backgroundColor: 'var(--status-safe-fill)',
                 }}
               />
             </div>
@@ -469,7 +474,7 @@ export function HubView({
                       className="bar-fill h-full rounded-full"
                       style={{
                         transform: `scaleX(${Math.max(0.02, sub.syllabusPct / 100)})`,
-                        backgroundColor: 'var(--brand-spine)',
+                        backgroundColor: 'var(--status-safe-fill)',
                       }}
                     />
                   </div>
@@ -934,21 +939,28 @@ export function HubView({
                   ))}
                 </div>
 
-                {/* Full-Width Responsive Range Slider (30% - 100%, exact tick & thumb alignment) */}
+                {/* Full-Width Responsive Range Slider (30% - 100%, clipped track + exact tick & thumb alignment) */}
                 <div
                   data-no-tab-swipe
-                  className="md:col-span-7 rounded-[18px] bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-4 pt-3.5 pb-2.5 space-y-2"
+                  className="md:col-span-7 rounded-[18px] bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-4 pt-3 pb-2.5 space-y-1.5"
                 >
-                  <input
-                    type="range"
-                    min={30}
-                    max={100}
-                    value={settings.attendanceGoal}
-                    onChange={(e) => setGoalPct(Number(e.target.value))}
-                    aria-label="Slide attendance target"
-                    style={{ ['--range-fill' as string]: goalRangeFill }}
-                    className="goal-range"
-                  />
+                  <div className="relative h-[22px] w-full flex items-center">
+                    <div className="relative h-2 w-full rounded-full overflow-hidden bg-[var(--bg-inset)] border border-[var(--border-rule)]">
+                      <div
+                        className="h-full rounded-full bg-[var(--brand-spine)]"
+                        style={{ width: goalRangeFill }}
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min={30}
+                      max={100}
+                      value={settings.attendanceGoal}
+                      onChange={(e) => setGoalPct(Number(e.target.value))}
+                      aria-label="Slide attendance target"
+                      className="goal-range absolute inset-0 w-full h-full appearance-none bg-transparent cursor-pointer"
+                    />
+                  </div>
                   <div className="relative h-4 text-[10px] font-semibold tnum text-[var(--text-mute)]">
                     <span className="absolute left-0 top-0">30%</span>
                     <span
@@ -1147,7 +1159,7 @@ export function HubView({
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="spine-control px-4 py-2 text-xs font-semibold text-[var(--text-ink)] min-h-[38px]"
+                className="spine-control !rounded-full px-4 py-2 text-xs font-semibold text-[var(--text-ink)] min-h-[38px]"
               >
                 Switch account
               </button>

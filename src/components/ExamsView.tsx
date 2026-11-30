@@ -91,10 +91,10 @@ export function ExamsView({ snapshot, section, animateKey }: ExamsViewProps) {
                       setSelectedExamType(types[types.length - 1]);
                     }
                   }}
-                  className={`tnum min-h-[36px] rounded-[8px] px-3 text-xs font-semibold border transition-colors ${
+                  className={`tnum min-h-[36px] rounded-full px-3.5 text-xs font-semibold border transition-colors ${
                     selectedSem === sem
                       ? 'bg-[var(--brand-spine)] text-[var(--brand-ink)] border-[var(--brand-spine)]'
-                      : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)]'
+                      : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
                   }`}
                 >
                   {sem}
@@ -207,7 +207,7 @@ export function ExamsView({ snapshot, section, animateKey }: ExamsViewProps) {
                           style={{
                             transform: `scaleX(${Math.max(0.02, Math.min(1, pct / 100))})`,
                             backgroundColor: sub.isAbsent
-                              ? 'var(--status-risk)'
+                              ? 'var(--status-risk-fill)'
                               : 'var(--brand-spine)',
                           }}
                         />

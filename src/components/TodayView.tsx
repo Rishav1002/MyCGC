@@ -93,10 +93,10 @@ export function TodayView({
 
   const statusColor =
     erpPct >= settings.attendanceGoal + 5
-      ? '#4ADE80'
+      ? 'var(--status-safe)'
       : erpPct >= settings.attendanceGoal
-        ? '#FBBF24'
-        : '#F87171';
+        ? 'var(--status-warn)'
+        : 'var(--status-risk)';
 
   const todayHeaderStr = now.toLocaleDateString('en-GB', {
     weekday: 'long',
@@ -165,13 +165,13 @@ export function TodayView({
           <section className="glass-dark-card p-5 sm:p-6 text-white space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#9CA3B4] inline-flex items-center gap-1.5">
-                <PieChart className="h-3.5 w-3.5 text-[#F08A38]" />
+                <PieChart className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
                 Attendance
               </span>
               <button
                 type="button"
                 onClick={() => onNavigate('attendance')}
-                className="text-xs font-semibold text-[#F08A38] hover:underline"
+                className="text-xs font-semibold text-[var(--brand-spine)] hover:underline"
               >
                 Details
               </button>
@@ -193,7 +193,10 @@ export function TodayView({
               <div className="grid grid-cols-3 gap-2 sm:min-w-[300px]">
                 <div className="rounded-[18px] bg-white/[0.06] border border-white/[0.08] p-3">
                   <div className="text-[11px] text-[#9CA3B4]">Attended</div>
-                  <div className="mt-0.5 text-lg font-bold font-display tnum text-[#4ADE80]">
+                  <div
+                    className="mt-0.5 text-lg font-bold font-display tnum"
+                    style={{ color: 'var(--status-safe)' }}
+                  >
                     {hasCounts ? (
                       <CountUp value={overallPresent} replayKey={animateKey} />
                     ) : (
@@ -203,7 +206,10 @@ export function TodayView({
                 </div>
                 <div className="rounded-[18px] bg-white/[0.06] border border-white/[0.08] p-3">
                   <div className="text-[11px] text-[#9CA3B4]">Missed</div>
-                  <div className="mt-0.5 text-lg font-bold font-display tnum text-[#F87171]">
+                  <div
+                    className="mt-0.5 text-lg font-bold font-display tnum"
+                    style={{ color: 'var(--status-risk)' }}
+                  >
                     {hasCounts ? (
                       <CountUp value={erpMissed} replayKey={animateKey} />
                     ) : (
@@ -325,7 +331,7 @@ export function TodayView({
                         >
                           <div className="overflow-hidden rounded-[22px]">
                             <div
-                              className="relative p-5 sm:p-6 space-y-4 overflow-hidden rounded-[22px] isolation-isolate [transform:translateZ(0)] border border-[#F08A38]/35 transition-opacity duration-300"
+                              className="relative p-5 sm:p-6 space-y-4 overflow-hidden rounded-[22px] isolation-isolate [transform:translateZ(0)] border border-[var(--brand-spine)]/35 transition-opacity duration-300"
                               style={{
                                 background:
                                   'linear-gradient(145deg, #1E2434 0%, #151A27 100%)',
@@ -338,7 +344,7 @@ export function TodayView({
                                   <span className="text-xs font-semibold tracking-wide text-white/85">
                                     Happening now
                                   </span>
-                                  <span className="rounded-full bg-[#F08A38]/20 border border-[#F08A38]/40 px-2.5 py-0.5 text-[10px] font-bold text-[#F08A38]">
+                                  <span className="rounded-full bg-[var(--brand-spine)]/20 border border-[var(--brand-spine)]/40 px-2.5 py-0.5 text-[10px] font-bold text-[var(--brand-spine)]">
                                     Break
                                   </span>
                                 </div>
@@ -353,12 +359,12 @@ export function TodayView({
                                 </h3>
                                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-white/80 tnum">
                                   <span className="inline-flex items-center gap-1.5">
-                                    <Clock className="h-3.5 w-3.5 text-[#F08A38]" />
+                                    <Clock className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
                                     Up next: {slot.subjectShort} at {startText}
                                   </span>
                                   {slot.room && (
                                     <span className="inline-flex items-center gap-1.5">
-                                      <MapPin className="h-3.5 w-3.5 text-[#F08A38]" />
+                                      <MapPin className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
                                       {slot.room}
                                     </span>
                                   )}
@@ -367,7 +373,7 @@ export function TodayView({
 
                               <div className="relative z-10 h-1.5 w-full rounded-full overflow-hidden bg-white/15">
                                 <div
-                                  className="bar-fill h-full rounded-full bg-[#F08A38]"
+                                  className="bar-fill h-full rounded-full bg-[var(--brand-spine)]"
                                   style={{ transform: `scaleX(${breakProgressPct / 100})` }}
                                 />
                               </div>
@@ -565,7 +571,7 @@ export function TodayView({
                 {snapshot.exams.length > 0 ? 'All exams completed.' : 'No upcoming exams.'}
               </p>
             ) : (
-              <div className="space-y-2 max-h-[280px] overflow-y-auto pr-0.5">
+              <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1 glass-scrollbar">
                 {upcomingExams.map((ex) => {
                   const dateMs = new Date(`${ex.isoDate}T00:00:00`).getTime();
                   const todayStart = new Date();

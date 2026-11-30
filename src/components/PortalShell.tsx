@@ -1115,7 +1115,7 @@ export function PortalShell() {
               </div>
               <span
                 aria-hidden="true"
-                className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[var(--bg-paper-solid)]"
+                className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-[var(--status-safe-fill)] ring-2 ring-[var(--bg-paper-solid)]"
               />
             </div>
 
@@ -1143,7 +1143,7 @@ export function PortalShell() {
                 {!notifAcked && unreadNotificationCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-[#F08A38] ring-2 ring-[var(--bg-paper-solid)]"
+                    className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-[var(--brand-spine)] ring-2 ring-[var(--bg-paper-solid)]"
                   />
                 )}
               </button>
@@ -1231,7 +1231,7 @@ export function PortalShell() {
                         onClick={() => navigateTo('events')}
                         className="w-full flex items-start gap-2.5 text-left text-xs hover:opacity-80"
                       >
-                        <Megaphone className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[#F08A38]" />
+                        <Megaphone className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[var(--brand-spine)]" />
                         <div className="min-w-0">
                           <div className="font-semibold text-[var(--text-ink)] truncate">
                             {ev.title}
@@ -1284,7 +1284,7 @@ export function PortalShell() {
               ) : settings.theme === 'dark' ? (
                 <Moon className="h-[18px] w-[18px]" />
               ) : (
-                <Sun className="h-[18px] w-[18px] text-[#F08A38]" />
+                <Sun className="h-[18px] w-[18px] text-[var(--brand-spine)]" />
               )}
             </button>
           </div>
@@ -1394,14 +1394,14 @@ export function PortalShell() {
         {syncStage && (
           <div className="spine-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-xs font-semibold text-[var(--text-ink)]">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#F08A38]" />
+              <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--brand-spine)]" />
               <span>{syncStage}</span>
             </div>
             {batchProgress && batchProgress.total > 0 && (
               <div className="flex items-center gap-2.5">
                 <div className="w-24 h-1.5 rounded-full bg-[var(--bg-inset)] overflow-hidden">
                   <div
-                    className="bar-fill h-full bg-[#F08A38]"
+                    className="bar-fill h-full bg-[var(--brand-spine)]"
                     style={{
                       transform: `scaleX(${Math.max(0.05, batchProgress.done / batchProgress.total)})`,
                     }}
@@ -1422,7 +1422,7 @@ export function PortalShell() {
               onClick={() => navigateTo('more')}
               className="spine-control inline-flex items-center gap-1.5 px-4 py-2 !rounded-full text-xs font-semibold text-[var(--text-ink)]"
             >
-              <ArrowLeft className="h-3.5 w-3.5 text-[#F08A38]" />
+              <ArrowLeft className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
               Back to More
             </button>
             <span className="text-sm font-bold font-display text-[var(--text-ink)]">
@@ -1609,7 +1609,7 @@ export function PortalShell() {
                 aria-current={active ? 'page' : undefined}
                 className={`dock-pill relative before:content-[''] before:absolute before:-inset-1.5 min-h-[50px] rounded-full inline-flex items-center justify-center ${
                   active
-                    ? 'bg-[#F08A38] text-white px-4 font-bold shadow-[0_6px_18px_-4px_rgba(240,138,56,0.55)]'
+                    ? 'bg-[var(--brand-spine)] text-white px-4 font-bold shadow-[0_6px_18px_-4px_rgba(240,138,56,0.55)]'
                     : previewing
                       ? 'bg-white/20 text-white px-4 font-semibold'
                       : 'bg-transparent text-[#9CA3B4] hover:text-white px-3.5 font-medium'

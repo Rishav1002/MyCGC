@@ -263,7 +263,7 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
           </div>
         )
       ) : (
-        <div data-no-tab-swipe className="spine-card p-4 overflow-x-auto">
+        <div data-no-tab-swipe className="spine-card p-4 overflow-x-auto glass-scrollbar">
           {timeBands.length === 0 ? (
             <div className="py-10 text-center text-xs text-[var(--text-mute)]">
               Weekly timetable grid data is empty.
@@ -303,7 +303,7 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                       return (
                         <td key={d.idx} className="align-top">
                           {matches.length === 0 ? (
-                            <div className="h-14 rounded-[8px] border border-dashed border-[var(--border-rule)] opacity-50" />
+                            <div className="h-14 rounded-[18px] border border-dashed border-[var(--border-rule)] opacity-50" />
                           ) : (
                             <div className="space-y-1.5">
                               {matches.map((m, idx) => {

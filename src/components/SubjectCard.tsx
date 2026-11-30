@@ -6,14 +6,34 @@ import { computeAttendanceStats } from '@/lib/attendance-math';
 import { formatPct } from '@/lib/format';
 import type { AttendanceStatus, SubjectAttendance } from '@/types/portal';
 
-function statusMeta(status: AttendanceStatus): { label: string; color: string; bg: string } {
+function statusMeta(status: AttendanceStatus): {
+  label: string;
+  color: string;
+  fill: string;
+  bg: string;
+} {
   if (status === 'safe') {
-    return { label: 'Safe', color: 'var(--status-safe)', bg: 'var(--status-safe-bg)' };
+    return {
+      label: 'Safe',
+      color: 'var(--status-safe)',
+      fill: 'var(--status-safe-fill)',
+      bg: 'var(--status-safe-bg)',
+    };
   }
   if (status === 'warning') {
-    return { label: 'Edge', color: 'var(--status-warn)', bg: 'var(--status-warn-bg)' };
+    return {
+      label: 'Edge',
+      color: 'var(--status-warn)',
+      fill: 'var(--status-warn-fill)',
+      bg: 'var(--status-warn-bg)',
+    };
   }
-  return { label: 'Risk', color: 'var(--status-risk)', bg: 'var(--status-risk-bg)' };
+  return {
+    label: 'Risk',
+    color: 'var(--status-risk)',
+    fill: 'var(--status-risk-fill)',
+    bg: 'var(--status-risk-bg)',
+  };
 }
 
 interface SubjectCardProps {
@@ -25,6 +45,7 @@ interface SubjectCardProps {
   overallTotal?: number;
   overallPortalPct?: number;
   animateKey?: number | string;
+  simDelta?: { p: number; a: number };
   onSimDelta?: (shortCode: string, addPresent: number, addAbsent: number) => void;
 }
 
@@ -42,11 +63,13 @@ export function SubjectCard({
   overallTotal = 0,
   overallPortalPct = 0,
   animateKey,
+  simDelta,
   onSimDelta,
 }: SubjectCardProps) {
   const [simOpen, setSimOpen] = useState(false);
-  const [addPresent, setAddPresent] = useState(0);
-  const [addAbsent, setAddAbsent] = useState(0);
+  const [localDelta, setLocalDelta] = useState({ p: 0, a: 0 });
+  const addPresent = onSimDelta ? (simDelta?.p ?? 0) : localDelta.p;
+  const addAbsent = onSimDelta ? (simDelta?.a ?? 0) : localDelta.a;
 
   const hasExactCounts = useFullCounts && subject.total > 0;
   const estTotal = hasExactCounts ? subject.total : 30;
@@ -86,8 +109,9 @@ export function SubjectCard({
     simOverallTotal > 0 ? (simOverallPresent / simOverallTotal) * 100 : overallPortalPct;
 
   const updateDelta = (nextP: number, nextA: number) => {
-    setAddPresent(nextP);
-    setAddAbsent(nextA);
+    if (!onSimDelta) {
+      setLocalDelta({ p: nextP, a: nextA });
+    }
     onSimDelta?.(subject.shortCode, nextP, nextA);
   };
 
@@ -159,7 +183,7 @@ export function SubjectCard({
             className="bar-fill h-full rounded-full"
             style={{
               transform: `scaleX(${Math.max(0.02, Math.min(1, activeStats.pct / 100))})`,
-              backgroundColor: badge.color,
+              backgroundColor: badge.fill,
             }}
           />
         </div>

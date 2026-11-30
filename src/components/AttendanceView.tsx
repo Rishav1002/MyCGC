@@ -5,6 +5,7 @@ import {
   Calendar,
   CalendarClock,
   MapPin,
+  RotateCcw,
   UserRound,
 } from 'lucide-react';
 import {
@@ -16,7 +17,7 @@ import {
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import type { TrendPoint } from '@/lib/attendance-math';
-import { formatDateDdMm, formatDateDdMmYyyy } from '@/lib/format';
+import { formatDateDdMm, formatDateDdMmYyyy, formatPct } from '@/lib/format';
 import { RingGauge, SubjectBarChart, TrendAreaChart } from '@/components/Charts';
 import { CountUp } from '@/components/CountUp';
 import { ScrollRevealCard } from '@/components/ScrollReveal';
@@ -118,11 +119,13 @@ export function AttendanceView({
   const simTotals = useMemo(() => {
     let addP = 0;
     let addA = 0;
+    let subjectCount = 0;
     for (const v of Object.values(simMap)) {
       addP += v.p;
       addA += v.a;
+      if (v.p > 0 || v.a > 0) subjectCount += 1;
     }
-    return { addP, addA, active: addP > 0 || addA > 0 };
+    return { addP, addA, subjectCount, active: addP > 0 || addA > 0 };
   }, [simMap]);
 
   const todayAdjustments = useMemo(() => {
@@ -176,16 +179,35 @@ export function AttendanceView({
   const baseOverallPresent = sourcePresent;
   const baseOverallTotal = sourceTotal;
 
+  const baseOverallPct =
+    dataSource === 'erp'
+      ? snapshot.overallPortalPct
+      : fullHistorySynced && baseOverallTotal > 0
+        ? (baseOverallPresent / baseOverallTotal) * 100
+        : snapshot.overallPortalPct;
+
+  const simFallbackTotal = baseOverallTotal > 0 ? baseOverallTotal : 450;
+  const simFallbackPresent =
+    baseOverallTotal > 0
+      ? baseOverallPresent
+      : Math.round((snapshot.overallPortalPct / 100) * simFallbackTotal);
+
   const effectivePresent = baseOverallPresent + simTotals.addP;
   const effectiveTotal = baseOverallTotal + simTotals.addP + simTotals.addA;
   const effectiveOverallPct =
     dataSource === 'erp' && !simTotals.active
       ? snapshot.overallPortalPct
-      : fullHistorySynced || simTotals.active
-        ? effectiveTotal > 0
-          ? (effectivePresent / effectiveTotal) * 100
-          : snapshot.overallPortalPct
-        : snapshot.overallPortalPct;
+      : simTotals.active
+        ? ((simFallbackPresent + simTotals.addP) /
+            (simFallbackTotal + simTotals.addP + simTotals.addA)) *
+          100
+        : fullHistorySynced
+          ? effectiveTotal > 0
+            ? (effectivePresent / effectiveTotal) * 100
+            : snapshot.overallPortalPct
+          : snapshot.overallPortalPct;
+
+  const simDeltaPct = simTotals.active ? effectiveOverallPct - baseOverallPct : 0;
 
   const overallStats =
     dataSource === 'erp' && !simTotals.active
@@ -346,6 +368,52 @@ export function AttendanceView({
 
   return (
     <div className="space-y-6">
+      {/* Sticky Top What-If Morph Strip */}
+      {simTotals.active && (
+        <div
+          role="region"
+          aria-label="Live simulated attendance"
+          className="whatif-strip whatif-strip-enter sticky top-[calc(72px+env(safe-area-inset-top,0px))] z-20 rounded-2xl px-3.5 py-2.5 sm:px-4 text-white flex items-center justify-between gap-2.5"
+        >
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 tnum">
+            <span className="h-2 w-2 rounded-full bg-[var(--brand-spine)] animate-pulse shrink-0" />
+            <span className="text-xs font-semibold text-white/75 shrink-0">Live:</span>
+            <span className="hidden sm:inline text-xs text-white/50 line-through shrink-0">
+              {formatPct(baseOverallPct)}%
+            </span>
+            <span className="text-sm font-extrabold font-display text-white shrink-0">
+              {formatPct(effectiveOverallPct)}%
+            </span>
+            <span
+              className="rounded-full px-2 py-0.5 text-[11px] font-bold shrink-0"
+              style={{
+                color: simDeltaPct >= 0 ? 'var(--status-safe)' : 'var(--status-risk)',
+                backgroundColor:
+                  simDeltaPct >= 0
+                    ? 'rgba(74, 222, 128, 0.18)'
+                    : 'rgba(248, 113, 113, 0.18)',
+              }}
+            >
+              {simDeltaPct >= 0 ? '+' : ''}
+              {formatPct(simDeltaPct)}%
+            </span>
+            <span className="hidden md:inline text-[11px] font-medium text-white/65 truncate">
+              (+{simTotals.addP}P / +{simTotals.addA}A · {simTotals.subjectCount}{' '}
+              {simTotals.subjectCount === 1 ? 'subject' : 'subjects'})
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSimMap({})}
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-white/[0.12] hover:bg-white/20 border border-white/15 px-3 py-1 text-xs font-bold text-white transition-colors"
+          >
+            <RotateCcw className="h-3 w-3 text-[var(--brand-spine)]" />
+            Reset
+          </button>
+        </div>
+      )}
+
       {/* 1. Overall Standing Summary */}
       <section className="spine-card p-5 sm:p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-6">
         <div className="flex items-center justify-between xl:justify-start gap-4 sm:gap-6 min-w-0">
@@ -541,9 +609,9 @@ export function AttendanceView({
 
               const stripeColor =
                 row.status === 'Present'
-                  ? 'var(--status-safe)'
+                  ? 'var(--status-safe-fill)'
                   : row.status === 'Absent'
-                    ? 'var(--status-risk)'
+                    ? 'var(--status-risk-fill)'
                     : 'var(--border-strong)';
 
               return (
@@ -636,7 +704,7 @@ export function AttendanceView({
         </section>
 
         <section className="spine-card p-5 xl:col-span-5">
-          <TrendAreaChart points={trend} goalPct={goalPct} animateKey={animateKey} />
+          <TrendAreaChart points={trend} goalPct={goalPct} isDark={isDark} animateKey={animateKey} />
         </section>
       </div>
 
@@ -668,8 +736,17 @@ export function AttendanceView({
                 overallTotal={sourceTotal}
                 overallPortalPct={snapshot.overallPortalPct}
                 animateKey={animateKey}
+                simDelta={simMap[sub.shortCode]}
                 onSimDelta={(code, p, a) =>
-                  setSimMap((prev) => ({ ...prev, [code]: { p, a } }))
+                  setSimMap((prev) => {
+                    if (p <= 0 && a <= 0) {
+                      if (!(code in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[code];
+                      return next;
+                    }
+                    return { ...prev, [code]: { p, a } };
+                  })
                 }
               />
             </ScrollRevealCard>

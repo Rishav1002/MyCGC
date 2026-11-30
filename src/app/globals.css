@@ -34,7 +34,7 @@
   --text-secondary: #33394D;
   --text-mute: #5B6275;
   --border-rule: rgba(15, 23, 42, 0.1);
-  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-subtle: rgba(15, 23, 42, 0.085);
   --border-strong: rgba(15, 23, 42, 0.22);
   --glass-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.9),
@@ -54,12 +54,15 @@
 
   --live-blue: #2D46C9;
 
-  --status-safe: #0B6A44;
-  --status-safe-bg: rgba(11, 106, 68, 0.11);
-  --status-warn: #9A5B00;
-  --status-warn-bg: rgba(154, 91, 0, 0.12);
-  --status-risk: #B3261E;
-  --status-risk-bg: rgba(179, 38, 30, 0.11);
+  --status-safe: #15803D;
+  --status-safe-fill: #22C55E;
+  --status-safe-bg: rgba(34, 197, 94, 0.14);
+  --status-warn: #B45309;
+  --status-warn-fill: #F59E0B;
+  --status-warn-bg: rgba(245, 158, 11, 0.15);
+  --status-risk: #DC2626;
+  --status-risk-fill: #EF4444;
+  --status-risk-bg: rgba(239, 68, 68, 0.14);
 
   --overlay-scrim: rgba(14, 17, 32, 0.36);
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
@@ -102,11 +105,14 @@ html.dark {
   --live-blue: #2D46C9;
 
   --status-safe: #4ADE80;
-  --status-safe-bg: rgba(74, 222, 128, 0.14);
+  --status-safe-fill: #34D399;
+  --status-safe-bg: rgba(74, 222, 128, 0.15);
   --status-warn: #FBBF24;
-  --status-warn-bg: rgba(251, 191, 36, 0.15);
+  --status-warn-fill: #FBBF24;
+  --status-warn-bg: rgba(251, 191, 36, 0.16);
   --status-risk: #F87171;
-  --status-risk-bg: rgba(248, 113, 113, 0.15);
+  --status-risk-fill: #F87171;
+  --status-risk-bg: rgba(248, 113, 113, 0.16);
 
   --overlay-scrim: rgba(7, 9, 15, 0.68);
 }
@@ -235,6 +241,12 @@ h1, h2, h3, .font-display {
 
 /* Smoked Dark Hero / Sync Cards */
 .glass-dark-card {
+  --status-safe: #4ADE80;
+  --status-safe-fill: #34D399;
+  --status-warn: #FBBF24;
+  --status-warn-fill: #FBBF24;
+  --status-risk: #F87171;
+  --status-risk-fill: #F87171;
   background: rgba(16, 20, 30, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 2px 14px rgba(10, 14, 24, 0.14);
@@ -326,18 +338,31 @@ input[type='password']::-ms-clear {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 8px;
+  height: 100%;
   border-radius: 9999px;
-  background: linear-gradient(
-    to right,
-    var(--brand-spine) 0%,
-    var(--brand-spine) var(--range-fill, 50%),
-    var(--bg-inset) var(--range-fill, 50%),
-    var(--bg-inset) 100%
-  );
-  border: 1px solid var(--border-subtle);
+  background: transparent;
+  border: none;
   outline: none;
+  margin: 0;
   cursor: pointer;
+}
+
+.goal-range::-webkit-slider-runnable-track {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 22px;
+  background: transparent;
+  border: none;
+}
+
+.goal-range::-moz-range-track {
+  height: 22px;
+  background: transparent;
+  border: none;
+}
+
+.goal-range::-moz-focus-outer {
+  border: 0;
 }
 
 .goal-input {
@@ -440,7 +465,7 @@ input[type='password']::-ms-clear {
     opacity: 0;
   }
   to {
-    opacity: 0.92;
+    opacity: 1;
   }
 }
 
@@ -458,7 +483,7 @@ input[type='password']::-ms-clear {
     opacity: 0;
   }
   to {
-    opacity: 0.12;
+    opacity: 1;
   }
 }
 
@@ -569,6 +594,34 @@ input[type='password']::-ms-clear {
   }
 }
 
+/* Sticky Top What-If Morph Strip */
+.whatif-strip {
+  --status-safe: #4ADE80;
+  --status-risk: #F87171;
+  background: rgba(16, 20, 30, 0.84);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 12px 32px -10px rgba(10, 14, 24, 0.42);
+}
+
+@keyframes whatifStripIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.whatif-strip-enter {
+  animation: whatifStripIn 180ms var(--ease-pop) both;
+}
+
 /* Loading Skeleton using glass surface tokens */
 .skeleton-block {
   position: relative;
@@ -614,6 +667,48 @@ html.dark .skeleton-block::after {
   scrollbar-width: none;
 }
 
+/* Sleek 4px translucent Liquid Glass scrollbar (charts, tables, lists) */
+.glass-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15, 23, 42, 0.18) transparent;
+}
+
+html.dark .glass-scrollbar {
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.glass-scrollbar::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.glass-scrollbar::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.glass-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.glass-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(15, 23, 42, 0.18);
+  border-radius: 9999px;
+}
+
+.glass-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(15, 23, 42, 0.3);
+}
+
+html.dark .glass-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+html.dark .glass-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.32);
+}
+
 /* Hide browser-native password reveal button so custom toggle isn't duplicated */
 input[type='password']::-ms-reveal,
 input[type='password']::-ms-clear {
@@ -629,6 +724,7 @@ input[type='password']::-ms-clear {
   .tab-enter-prev,
   .popover-enter,
   .popover-exit,
+  .whatif-strip-enter,
   .reveal-card,
   .animate-ring-sweep,
   .animate-bar-y,

@@ -1,13 +1,19 @@
 'use client';
 
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useId, useMemo, useState, type CSSProperties } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import { CountUp } from '@/components/CountUp';
 import { formatPct } from '@/lib/format';
 import type { TrendPoint } from '@/lib/attendance-math';
 import type { AttendanceStatus } from '@/types/portal';
 
-function statusColorVar(status: AttendanceStatus): string {
+function statusFillVar(status: AttendanceStatus): string {
+  if (status === 'safe') return 'var(--status-safe-fill)';
+  if (status === 'warning') return 'var(--status-warn-fill)';
+  return 'var(--status-risk-fill)';
+}
+
+function statusTextVar(status: AttendanceStatus): string {
   if (status === 'safe') return 'var(--status-safe)';
   if (status === 'warning') return 'var(--status-warn)';
   return 'var(--status-risk)';
@@ -41,7 +47,7 @@ export function RingGauge({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (clamped / 100) * circumference;
-  const stroke = statusColorVar(status);
+  const stroke = statusFillVar(status);
   const ringStyle = {
     '--ring-circ': `${circumference}`,
     '--ring-offset': `${offset}`,
@@ -208,7 +214,7 @@ export function SubjectBarChart({
       ) : (
         <>
           {/* Tablet / Desktop: Vertical sharp rectangular numeric-only bar chart */}
-          <div data-no-tab-swipe className="hidden sm:block overflow-x-auto pb-1">
+          <div data-no-tab-swipe className="hidden sm:block overflow-x-auto pb-1.5 glass-scrollbar">
             <svg
               viewBox={`0 0 ${width} ${height}`}
               style={{ minWidth: `${Math.max(460, filtered.length * 44)}px` }}
@@ -256,12 +262,14 @@ export function SubjectBarChart({
                 const x = pad.left + i * slotW + (slotW - barW) / 2;
                 const y = pad.top + plotH - barH;
                 const isSelected = activeCode === d.shortCode;
-                const fill = statusColorVar(d.status);
+                const fill = statusFillVar(d.status);
 
                 return (
                   <g
                     key={d.shortCode}
                     className="cursor-pointer"
+                    opacity={activeCode && !isSelected ? 0.72 : 1}
+                    style={{ transition: 'opacity 160ms ease' }}
                     onMouseEnter={() => setActiveCode(d.shortCode)}
                     onClick={() => {
                       setActiveCode(d.shortCode);
@@ -293,9 +301,7 @@ export function SubjectBarChart({
                       height={barH}
                       rx={3}
                       fill={fill}
-                      opacity={isSelected ? 1 : 0.9}
                       className={animateKey ? 'animate-bar-y' : undefined}
-                      style={{ transition: 'opacity 160ms ease' }}
                     />
 
                     <text
@@ -327,10 +333,11 @@ export function SubjectBarChart({
           </div>
 
           {/* Mobile (< 640px): Horizontal ranked progress bars */}
-          <div className="sm:hidden space-y-2 max-h-[320px] overflow-y-auto pr-0.5">
+          <div className="sm:hidden space-y-2 max-h-[320px] overflow-y-auto pr-1 glass-scrollbar">
             {rankedMobileList.map((d) => {
               const isSelected = activeCode === d.shortCode;
-              const fill = statusColorVar(d.status);
+              const fill = statusFillVar(d.status);
+              const textColor = statusTextVar(d.status);
               return (
                 <button
                   key={d.shortCode}
@@ -355,7 +362,7 @@ export function SubjectBarChart({
                           {d.present}/{d.total}
                         </span>
                       )}
-                      <span className="font-bold" style={{ color: fill }}>
+                      <span className="font-bold" style={{ color: textColor }}>
                         {formatPct(d.pct)}%
                       </span>
                     </div>
@@ -386,6 +393,7 @@ export function SubjectBarChart({
 interface TrendAreaChartProps {
   points: TrendPoint[];
   goalPct: number;
+  isDark?: boolean;
   animateKey?: number | string;
   title?: string;
 }
@@ -396,9 +404,12 @@ interface TrendAreaChartProps {
 export function TrendAreaChart({
   points,
   goalPct,
+  isDark = false,
   animateKey,
   title = 'Attendance Progress',
 }: TrendAreaChartProps) {
+  const gradUid = useId().replace(/:/g, '');
+  const areaGradId = `${gradUid}-trend-area`;
   const [range, setRange] = useState<'all' | '14' | '7'>('all');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -566,6 +577,14 @@ export function TrendAreaChart({
           if (e.touches[0]) scrubAtClientX(e.touches[0].clientX, e.currentTarget);
         }}
       >
+        <defs>
+          <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#F08A38" stopOpacity={isDark ? 0.38 : 0.34} />
+            <stop offset="55%" stopColor="#F08A38" stopOpacity={0.14} />
+            <stop offset="100%" stopColor="#F08A38" stopOpacity={isDark ? 0.01 : 0.02} />
+          </linearGradient>
+        </defs>
+
         {yTicks.map((t) => {
           const y = pad.top + plotH * (1 - (t - minY) / spanY);
           return (
@@ -591,25 +610,24 @@ export function TrendAreaChart({
           );
         })}
 
+        {areaPath && (
+          <path
+            key={`area-${range}-${animateKey ?? 'static'}`}
+            d={areaPath}
+            fill={`url(#${areaGradId})`}
+            className={animateKey ? 'animate-area-fade' : undefined}
+          />
+        )}
+
         <line
           x1={pad.left}
           x2={width - pad.right}
           y1={goalY}
           y2={goalY}
-          stroke="var(--status-safe)"
+          stroke="var(--status-safe-fill)"
           strokeDasharray="4 4"
           strokeWidth="1.2"
         />
-
-        {areaPath && (
-          <path
-            key={`area-${range}-${animateKey ?? 'static'}`}
-            d={areaPath}
-            fill="var(--brand-spine)"
-            fillOpacity="0.12"
-            className={animateKey ? 'animate-area-fade' : undefined}
-          />
-        )}
 
         <path
           key={`line-${range}-${animateKey ?? 'static'}`}
@@ -618,8 +636,9 @@ export function TrendAreaChart({
           strokeDasharray={animateKey ? 1 : undefined}
           className={animateKey ? 'animate-trend-draw' : undefined}
           fill="none"
-          stroke="var(--brand-spine)"
-          strokeWidth="2.2"
+          stroke={isDark ? '#F08A38' : '#E67E22'}
+          strokeOpacity={1}
+          strokeWidth={2.5}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -655,7 +674,7 @@ export function TrendAreaChart({
                   cx={c.x}
                   cy={c.y}
                   r={4.5}
-                  fill="var(--brand-spine)"
+                  fill={isDark ? '#F08A38' : '#E67E22'}
                   stroke="var(--bg-paper-solid)"
                   strokeWidth="2"
                 />
