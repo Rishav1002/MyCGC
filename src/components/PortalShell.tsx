@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bell,
+  ChevronRight,
   CalendarDays,
   ClipboardCheck,
   Home,
@@ -24,7 +25,6 @@ import {
   buildDateRangeIso,
   countMissingDates,
   deriveSubjectsAndTrend,
-  getRecentDeltaDates,
   sanitizeFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
@@ -42,7 +42,6 @@ import {
   loadCachedDateLogs,
   loadCachedFacultyMap,
   loadCachedSnapshot,
-  loadLastFullSyncAt,
   loadSealedSessionToken,
   loadSettings,
   mergeFacultyMaps,
@@ -119,7 +118,6 @@ const SUBPAGE_TITLES: Partial<Record<NavPage, string>> = {
 };
 
 const BATCH_CHUNK_SIZE = 10;
-const FULL_SYNC_STALE_MS = 24 * 60 * 60 * 1000;
 
 function mergeRoutineByDay(
   prevWeekly: PortalSnapshot['weeklyRoutine'],
@@ -407,6 +405,7 @@ export function PortalShell() {
   const snapshotRef = useRef<PortalSnapshot | null>(null);
   snapshotRef.current = snapshot;
   const notifRef = useRef<HTMLDivElement | null>(null);
+  const notifPanelRef = useRef<HTMLDivElement | null>(null);
   const notifTimerRef = useRef<number | null>(null);
   const swipeRef = useRef<{
     startX: number;
@@ -470,17 +469,13 @@ export function PortalShell() {
         let baseSnap = existingSnap ?? snapshotRef.current;
         let moduleStatus: Partial<SyncModuleStatus> | undefined;
 
-        const lastFullTs = loadLastFullSyncAt();
-        const scheduledWeekdays = new Set(
-          (baseSnap?.weeklyRoutine ?? []).map((s) => s.dayIndex),
-        );
         const missingCoreData =
           !baseSnap ||
-          (baseSnap.weeklyRoutine.length === 0 && baseSnap.academic.subjects.length === 0) ||
-          scheduledWeekdays.size <= 1;
-        const staleFullData = !lastFullTs || Date.now() - lastFullTs > FULL_SYNC_STALE_MS;
+          (baseSnap.weeklyRoutine.length === 0 && baseSnap.academic.subjects.length === 0);
+        // Keep Sync Now fast (~2-4s) whenever cached data exists; full sync runs on fresh login,
+        // empty cache, or explicit "Full Rebuild" in Settings.
         const effectiveMode: 'quick' | 'full' =
-          mode === 'full' || forceRebuild || missingCoreData || staleFullData ? 'full' : 'quick';
+          mode === 'full' || forceRebuild || missingCoreData ? 'full' : 'quick';
 
         if (!onlyHistoryIfEmpty || !baseSnap) {
           if (effectiveMode === 'full') {
@@ -488,12 +483,26 @@ export function PortalShell() {
             setBatchProgress(null);
           }
 
-          const res = await fetch('/api/portal/sync', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers,
-            body: JSON.stringify({ mode: effectiveMode }),
-          });
+          const syncController = new AbortController();
+          const syncTimeoutMs = effectiveMode === 'quick' ? 25000 : 58000;
+          const syncTimer = window.setTimeout(() => syncController.abort(), syncTimeoutMs);
+          let res: Response;
+          try {
+            res = await fetch('/api/portal/sync', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers,
+              body: JSON.stringify({ mode: effectiveMode }),
+              signal: syncController.signal,
+            });
+          } catch (fetchErr) {
+            if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
+              throw new Error('CGC ERP took too long to respond. Cached data was kept — please try Sync Now again.');
+            }
+            throw fetchErr;
+          } finally {
+            window.clearTimeout(syncTimer);
+          }
           if (res.status === 401) {
             if (!baseSnap) {
               router.push('/login');
@@ -525,12 +534,18 @@ export function PortalShell() {
         const cachedLogs = await loadCachedDateLogs();
         const existingLogs = { ...cachedLogs, ...baseSnap.dateLogs };
 
-        // Quick sync fetches missing dates + a rolling 4-day window; full rebuild fetches entire semester
-        const recentWindow = new Set(getRecentDeltaDates(todayIso, 4));
+        // /api/portal/sync already returns fresh Today + Yesterday logs from Attendance.aspx.
+        // Quick sync only calls attendance-batch for genuinely uncached past dates (up to 4 recent gaps),
+        // eliminating a redundant second ERP login on normal Sync Now.
+        const freshFromSync = new Set(Object.keys(baseSnap?.dateLogs ?? {}));
         const targetDates = (
           forceRebuild
             ? allDates
-            : allDates.filter((d) => !(d in existingLogs) || recentWindow.has(d))
+            : effectiveMode === 'quick'
+              ? allDates
+                  .filter((d) => !(d in existingLogs) && !freshFromSync.has(d))
+                  .slice(-4)
+              : allDates.filter((d) => !(d in existingLogs) && !freshFromSync.has(d))
         ).reverse();
 
         const accumulated: PortalSnapshot['dateLogs'] = { ...existingLogs };
@@ -619,8 +634,7 @@ export function PortalShell() {
           ? effectiveMode === 'full'
             ? Object.values(moduleStatus).some((ok) => ok === false)
             : moduleStatus.chartData === false ||
-              moduleStatus.dailyRoutine === false ||
-              moduleStatus.notices === false
+              moduleStatus.dailyRoutine === false
           : false;
 
         if (!sessionDropped && (failedDateSet.size > 0 || remainingMissing > 0 || hasPartialModules)) {
@@ -950,7 +964,10 @@ export function PortalShell() {
   useEffect(() => {
     if (!notifMounted) return;
     const onPointerDown = (e: MouseEvent | TouchEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inBell = notifRef.current?.contains(target);
+      const inPanel = notifPanelRef.current?.contains(target);
+      if (!inBell && !inPanel) {
         closeNotifications();
       }
     };
@@ -1253,130 +1270,9 @@ export function PortalShell() {
                   />
                 )}
               </button>
-
-              {notifMounted && (
-                <div
-                  role="dialog"
-                  aria-label="Notifications"
-                  className={`glass-popover absolute right-0 mt-2.5 w-[min(92vw,340px)] p-4 z-50 space-y-3 origin-top-right ${
-                    notifClosing ? 'popover-exit' : 'popover-enter'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-mute)]">
-                      Activity
-                    </span>
-                    <button
-                      type="button"
-                      onClick={closeNotifications}
-                      aria-label="Close notifications"
-                      className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-inset)]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Below-Goal & Fee Alerts */}
-                  {(belowGoalSubjects.length > 0 || pendingFees.length > 0) && (
-                    <div className="space-y-1.5">
-                      {pendingFees.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => navigateTo('fees')}
-                          className="w-full spine-inset p-2.5 flex items-center gap-2.5 text-left hover:bg-[var(--bg-inset-hover)] transition-colors"
-                        >
-                          <AlertTriangle
-                            className="h-4 w-4 shrink-0"
-                            style={{ color: 'var(--status-warn)' }}
-                          />
-                          <div className="min-w-0 text-xs">
-                            <div className="font-semibold text-[var(--text-ink)] truncate">
-                              ₹
-                              {pendingFees
-                                .reduce((s, f) => s + f.amount, 0)
-                                .toLocaleString('en-IN')}{' '}
-                              fee due
-                            </div>
-                            <div className="text-[11px] text-[var(--text-mute)] truncate">
-                              {pendingFees.map((f) => formatFeeType(f.feeType)).join(', ')}
-                            </div>
-                          </div>
-                        </button>
-                      )}
-
-                      {belowGoalSubjects.slice(0, 3).map((sub) => (
-                        <button
-                          key={sub.shortCode}
-                          type="button"
-                          onClick={() => navigateTo('attendance')}
-                          className="w-full spine-inset p-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-inset-hover)] transition-colors"
-                        >
-                          <span className="text-xs font-semibold text-[var(--text-ink)] truncate">
-                            {sub.fullName}
-                          </span>
-                          <span
-                            className="shrink-0 tnum rounded-full px-2 py-0.5 text-[11px] font-bold"
-                            style={{
-                              color: 'var(--status-risk)',
-                              backgroundColor: 'var(--status-risk-bg)',
-                            }}
-                          >
-                            {formatPct(sub.portalPct)}%
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Recent Notices & Upcoming Events */}
-                  <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
-                    {snapshot.events.slice(0, 2).map((ev) => (
-                      <button
-                        key={ev.id}
-                        type="button"
-                        onClick={() => navigateTo('events')}
-                        className="w-full flex items-start gap-2.5 text-left text-xs hover:opacity-80"
-                      >
-                        <Megaphone className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[var(--brand-spine)]" />
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[var(--text-ink)] truncate">
-                            {ev.title}
-                          </div>
-                          <div className="tnum text-[11px] text-[var(--text-mute)]">
-                            {formatDateDdMmYyyy(ev.fromDate)} · {ev.category}
-                          </div>
-                        </div>
-                      </button>
-                    ))}
-
-                    {snapshot.notices.slice(0, 2).map((n) => (
-                      <button
-                        key={n.id}
-                        type="button"
-                        onClick={() => navigateTo('events')}
-                        className="w-full flex items-start gap-2.5 text-left text-xs hover:opacity-80"
-                      >
-                        <Bell className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[var(--text-mute)]" />
-                        <div className="min-w-0">
-                          <div className="font-medium text-[var(--text-ink)] truncate">
-                            {n.title}
-                          </div>
-                          <div className="tnum text-[11px] text-[var(--text-mute)]">
-                            {formatDateDdMmYyyy(n.date)}
-                          </div>
-                        </div>
-                      </button>
-                    ))}
-
-                    {unreadNotificationCount === 0 && (
-                      <div className="text-xs text-[var(--text-mute)] py-1">
-                        All clear.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
             </div>
+
+
 
             <button
               type="button"
@@ -1396,6 +1292,169 @@ export function PortalShell() {
           </div>
         </div>
       </header>
+
+            {/* Scrim — closes pop-up on tap outside, sits behind the panel */}
+            {notifMounted && (
+              <div
+                aria-hidden="true"
+                className="fixed inset-0 z-[60] bg-black/35 backdrop-blur-[2px]"
+                onClick={closeNotifications}
+              />
+            )}
+
+            {/* Fixed Liquid-Glass Notification Panel */}
+            {notifMounted && (
+              <div
+                ref={notifPanelRef}
+                role="dialog"
+                aria-label="Notifications"
+                className={`fixed inset-x-3 top-[74px] z-[70] sm:inset-x-auto sm:left-auto sm:right-6 sm:w-[360px]
+                  rounded-[26px] p-4 space-y-3
+                  backdrop-blur-2xl bg-[var(--bg-paper)]/90
+                  border border-[var(--border-rule)] shadow-2xl
+                  origin-top-right max-h-[calc(100dvh-100px)] overflow-y-auto
+                  ${notifClosing ? 'popover-exit' : 'popover-enter'}`}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold text-[var(--text-ink)]">Activity</span>
+                    {unreadNotificationCount > 0 && (
+                      <span className="rounded-full px-2 py-0.5 text-[11px] font-bold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
+                        {unreadNotificationCount}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeNotifications}
+                    aria-label="Close notifications"
+                    className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-inset)] transition-colors"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Fee Alert Tile */}
+                {pendingFees.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { navigateTo('fees'); closeNotifications(); }}
+                    className="w-full rounded-2xl p-3 flex items-center gap-3 text-left transition-opacity hover:opacity-80"
+                    style={{
+                      background: 'color-mix(in srgb, var(--status-warn-bg) 60%, transparent)',
+                      border: '1px solid color-mix(in srgb, var(--status-warn) 25%, transparent)',
+                    }}
+                  >
+                    <span
+                      className="shrink-0 h-9 w-9 rounded-xl flex items-center justify-center"
+                      style={{ background: 'color-mix(in srgb, var(--status-warn) 20%, transparent)' }}
+                    >
+                      <AlertTriangle className="h-[18px] w-[18px]" style={{ color: 'var(--status-warn)' }} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-[var(--text-ink)] truncate">
+                        ₹{pendingFees.reduce((s, f) => s + f.amount, 0).toLocaleString('en-IN')} fee due
+                      </div>
+                      <div className="text-[11px] text-[var(--text-mute)] truncate mt-0.5">
+                        {pendingFees.map((f) => formatFeeType(f.feeType)).join(', ')}
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-mute)]" />
+                  </button>
+                )}
+
+                {/* Below-Goal Attendance Alerts */}
+                {belowGoalSubjects.length > 0 && pendingFees.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { navigateTo('attendance'); closeNotifications(); }}
+                    className="w-full rounded-2xl p-3 flex items-center gap-3 text-left transition-opacity hover:opacity-80"
+                    style={{
+                      background: 'color-mix(in srgb, var(--status-risk-bg) 60%, transparent)',
+                      border: '1px solid color-mix(in srgb, var(--status-risk) 25%, transparent)',
+                    }}
+                  >
+                    <span
+                      className="shrink-0 h-9 w-9 rounded-xl flex items-center justify-center"
+                      style={{ background: 'color-mix(in srgb, var(--status-risk) 20%, transparent)' }}
+                    >
+                      <AlertTriangle className="h-4.5 w-4.5" style={{ color: 'var(--status-risk)' }} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-[var(--text-ink)] truncate">
+                        {belowGoalSubjects.length} subject{belowGoalSubjects.length > 1 ? 's' : ''} below {settings.attendanceGoal}%
+                      </div>
+                      <div className="text-[11px] text-[var(--text-mute)] truncate mt-0.5">
+                        {belowGoalSubjects.slice(0, 3).map((s) => `${s.shortCode} ${formatPct(s.portalPct)}%`).join(', ')}
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-mute)]" />
+                  </button>
+                )}
+
+                {/* Events & Notices List */}
+                {(snapshot.events.length > 0 || snapshot.notices.length > 0) && (
+                  <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+                    {snapshot.events.slice(0, 2).map((ev) => (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={() => { navigateTo('events'); closeNotifications(); }}
+                        className="w-full rounded-2xl bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-2.5 flex items-start gap-2.5 text-left hover:bg-[var(--bg-inset-hover)] transition-colors"
+                      >
+                        <span className="shrink-0 h-7 w-7 rounded-lg bg-[var(--brand-soft)] flex items-center justify-center">
+                          <Megaphone className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-[var(--text-ink)] truncate">
+                            {ev.title}
+                          </div>
+                          <div className="tnum text-[11px] text-[var(--text-mute)] mt-0.5">
+                            {formatDateDdMmYyyy(ev.fromDate)} · {ev.category}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+
+                    {snapshot.notices.slice(0, 2).map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => { navigateTo('events'); closeNotifications(); }}
+                        className="w-full rounded-2xl bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-2.5 flex items-start gap-2.5 text-left hover:bg-[var(--bg-inset-hover)] transition-colors"
+                      >
+                        <span className="shrink-0 h-7 w-7 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-subtle)] flex items-center justify-center">
+                          <Bell className="h-3.5 w-3.5 text-[var(--text-mute)]" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-[var(--text-ink)] truncate">
+                            {n.title}
+                          </div>
+                          <div className="tnum text-[11px] text-[var(--text-mute)] mt-0.5">
+                            {formatDateDdMmYyyy(n.date)}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Footer */}
+                <div className="flex items-center justify-between pt-1 border-t border-[var(--border-subtle)] text-xs">
+                  <span className="text-[var(--text-mute)]">
+                    {unreadNotificationCount === 0 ? 'All caught up' : `${unreadNotificationCount} item${unreadNotificationCount > 1 ? 's' : ''}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { navigateTo('events'); closeNotifications(); }}
+                    className="font-semibold text-[var(--brand-spine)] hover:underline"
+                  >
+                    View all events →
+                  </button>
+                </div>
+              </div>
+            )}
 
       {/* Main Scrollable Content (Swipeable Across Mobile Tabs) */}
       <main

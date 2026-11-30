@@ -122,63 +122,113 @@ export async function POST(req: Request) {
     const istNow = getIstNowParts();
     const todayIso = istNow.isoDate;
 
-    // Fetch core fast modules (and full static modules only when syncMode === 'full')
-    const [
-      spiRes,
-      attRes,
-      chartRes,
-      dailyTtRes,
-      noticesRes,
-      weekTtRes,
-      profileRes,
-      feesPendingRes,
-      resultsRes,
-      examRes,
-      holidaysRes,
-      academicRes,
-      econtentRes,
-    ] = await Promise.all([
-      fetchWithJar(jar, `${BASE}/Dashboard.aspx/GetStudentSPICPI`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Requested-With': 'XMLHttpRequest', Referer: `${BASE}/Dashboard.aspx` },
-        body: '{}',
-      }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/Attendance.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
-      fetchWithJar(jar, `${BASE}/Attendance.aspx/ChartData`, {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Requested-With': 'XMLHttpRequest', Referer: `${BASE}/Attendance.aspx` },
-      }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/TimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      fetchWithJar(jar, `${BASE}/Notices.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
-      syncMode === 'full'
-        ? fetchWithJar(jar, `${BASE}/StudentMasterTimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
-        : Promise.resolve(null),
-      syncMode === 'full'
-        ? fetchWithJar(jar, `${BASE}/StudentMasterInfo.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
-        : Promise.resolve(null),
-      syncMode === 'full'
-        ? fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
-        : Promise.resolve(null),
-      syncMode === 'full'
-        ? fetchWithJar(jar, `${BASE}/StudentResult.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
-        : Promise.resolve(null),
-      syncMode === 'full'
-        ? fetchWithJar(jar, `${BASE}/ExamHallTicket.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
-        : Promise.resolve(null),
-      syncMode === 'full'
-        ? fetchWithJar(jar, `${BASE}/Holidays.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
-        : Promise.resolve(null),
-      syncMode === 'full'
-        ? fetchWithJar(jar, `${BASE}/AcademicDash/StudentUI/StudentHome.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
-        : Promise.resolve(null),
-      syncMode === 'full'
-        ? fetchWithJar(jar, `${BASE}/Econtent.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null)
-        : Promise.resolve(null),
-    ]);
+    // Fetch core fast modules with bounded concurrency (4) to prevent IIS ASP.NET SessionState lock contention.
+    // Quick sync only fetches Attendance, ChartData, and today's TimeTable (3 lightweight calls).
+    type FetchResult = Awaited<ReturnType<typeof fetchWithJar>> | null;
+    type ModuleTask = { key: string; run: () => Promise<FetchResult> };
 
-    if (isErpAuthRedirect(attRes) || !isValidAttendancePageHtml(attRes.text)) {
+    const moduleTasks: ModuleTask[] = [
+      {
+        key: 'att',
+        run: () => fetchWithJar(jar, `${BASE}/Attendance.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }),
+      },
+      {
+        key: 'chart',
+        run: () =>
+          fetchWithJar(jar, `${BASE}/Attendance.aspx/ChartData`, {
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'X-Requested-With': 'XMLHttpRequest',
+              Referer: `${BASE}/Attendance.aspx`,
+            },
+          }).catch(() => null),
+      },
+      {
+        key: 'dailyTt',
+        run: () =>
+          fetchWithJar(jar, `${BASE}/TimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+      },
+    ];
+
+    if (syncMode === 'full') {
+      moduleTasks.push(
+        {
+          key: 'spi',
+          run: () =>
+            fetchWithJar(jar, `${BASE}/Dashboard.aspx/GetStudentSPICPI`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'X-Requested-With': 'XMLHttpRequest',
+                Referer: `${BASE}/Dashboard.aspx`,
+              },
+              body: '{}',
+            }).catch(() => null),
+        },
+        {
+          key: 'notices',
+          run: () => fetchWithJar(jar, `${BASE}/Notices.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
+          key: 'weekTt',
+          run: () => fetchWithJar(jar, `${BASE}/StudentMasterTimeTable.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
+          key: 'profile',
+          run: () => fetchWithJar(jar, `${BASE}/StudentMasterInfo.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
+          key: 'feesPending',
+          run: () => fetchWithJar(jar, `${BASE}/PrintFeesReceipt.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
+          key: 'results',
+          run: () => fetchWithJar(jar, `${BASE}/StudentResult.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
+          key: 'exam',
+          run: () => fetchWithJar(jar, `${BASE}/ExamHallTicket.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
+          key: 'holidays',
+          run: () => fetchWithJar(jar, `${BASE}/Holidays.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
+          key: 'academic',
+          run: () => fetchWithJar(jar, `${BASE}/AcademicDash/StudentUI/StudentHome.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
+          key: 'econtent',
+          run: () => fetchWithJar(jar, `${BASE}/Econtent.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+      );
+    }
+
+    const settledModules = await mapWithConcurrency(moduleTasks, 4, async (task) => ({
+      key: task.key,
+      res: await task.run(),
+    }));
+    const modMap = new Map<string, FetchResult>(settledModules.map((m) => [m.key, m.res]));
+
+    const attRes = modMap.get('att') ?? null;
+    if (!attRes || isErpAuthRedirect(attRes) || !isValidAttendancePageHtml(attRes.text)) {
       throw new ErpError('CGC ERP attendance page could not be verified. Please retry.', 502);
     }
+    const spiRes = modMap.get('spi') ?? null;
+    const chartRes = modMap.get('chart') ?? null;
+    const dailyTtRes = modMap.get('dailyTt') ?? null;
+    const noticesRes = modMap.get('notices') ?? null;
+    const weekTtRes = modMap.get('weekTt') ?? null;
+    const profileRes = modMap.get('profile') ?? null;
+    const feesPendingRes = modMap.get('feesPending') ?? null;
+    const resultsRes = modMap.get('results') ?? null;
+    const examRes = modMap.get('exam') ?? null;
+    const holidaysRes = modMap.get('holidays') ?? null;
+    const academicRes = modMap.get('academic') ?? null;
+    const econtentRes = modMap.get('econtent') ?? null;
+
+
 
     const validSpiRes = okJsonRes(spiRes);
     const validChartRes = okJsonRes(chartRes);
@@ -376,7 +426,7 @@ export async function POST(req: Request) {
         : [];
 
     const subjectDetailResults = detailTargets.length
-      ? await mapWithConcurrency(detailTargets, 5, (sub) =>
+      ? await mapWithConcurrency(detailTargets, 4, (sub) =>
           Promise.race([
             fetchWithJar(jar, sub.detailUrl, {
               headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
@@ -385,7 +435,7 @@ export async function POST(req: Request) {
                 isErpAuthRedirect(r) ? null : parseSubjectDetailsPage(r.text, sub.shortCode),
               )
               .catch(() => null),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
           ]),
         )
       : [];
@@ -587,7 +637,7 @@ export async function POST(req: Request) {
       fees: syncMode === 'full' && Boolean(validFeesPendingRes && validFeesPaidRes),
       results: syncMode === 'full' && Boolean(validResultsRes),
       exams: syncMode === 'full' && Boolean(validExamRes),
-      notices: Boolean(validNoticesRes),
+      notices: syncMode === 'full' && Boolean(validNoticesRes),
       holidays: syncMode === 'full' && Boolean(validHolidaysRes),
       academic: syncMode === 'full' && Boolean(validAcademicRes),
       subjectDetails:

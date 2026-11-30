@@ -529,72 +529,73 @@ export function TodayView({
                           >
                             <div className="overflow-hidden">
                               <div
-                                className="spine-inset border border-[var(--border-subtle)] !rounded-[20px] p-3.5 flex items-center justify-between gap-2.5 hover:bg-[var(--bg-inset-hover)] transition-all duration-200"
+                                className="spine-inset border border-[var(--border-subtle)] !rounded-[20px] p-3.5 space-y-2 hover:bg-[var(--bg-inset-hover)] transition-all duration-200"
                                 style={{ opacity: isRunning ? 0 : 1 }}
                               >
-                                <div className="min-w-0 space-y-1.5 flex-1">
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className="shrink-0 rounded-full bg-[var(--bg-paper)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-ink)]">
-                                      {slot.subjectShort}
-                                    </span>
-                                    <span className="hidden sm:inline text-xs font-bold text-[var(--text-ink)] truncate">
-                                      {subjectTitle}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-mute)] min-w-0">
-                                    <MapPin className="h-3.5 w-3.5 text-[#F08A38] shrink-0" />
-                                    <span className="shrink-0 font-medium text-[var(--text-secondary)]">
-                                      {roomLabel}
-                                    </span>
-                                    {cleanFaculty && (
-                                      <>
-                                        <span aria-hidden="true">·</span>
-                                        <span className="truncate">{cleanFaculty}</span>
-                                      </>
+                                {/* Row 1: Short-code pill left + Status pill right */}
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="shrink-0 rounded-full bg-[var(--bg-paper)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-ink)]">
+                                    {slot.subjectShort}
+                                  </span>
+                                  <div className="shrink-0">
+                                    {markedStatus ? (
+                                      <span
+                                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                                        style={{
+                                          color:
+                                            markedStatus === 'Present'
+                                              ? 'var(--status-safe)'
+                                              : 'var(--status-risk)',
+                                          backgroundColor:
+                                            markedStatus === 'Present'
+                                              ? 'var(--status-safe-bg)'
+                                              : 'var(--status-risk-bg)',
+                                        }}
+                                      >
+                                        {markedStatus === 'Present' ? (
+                                          <Check className="h-3 w-3" />
+                                        ) : (
+                                          <X className="h-3 w-3" />
+                                        )}
+                                        {markedStatus}
+                                      </span>
+                                    ) : isNext ? (
+                                      <span
+                                        className="inline-block rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                                        style={{
+                                          color: 'var(--brand-spine)',
+                                          backgroundColor: 'var(--brand-soft)',
+                                        }}
+                                      >
+                                        Up next
+                                      </span>
+                                    ) : isPast ? (
+                                      <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-mute)]">
+                                        Done
+                                      </span>
+                                    ) : (
+                                      <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-secondary)]">
+                                        Upcoming
+                                      </span>
                                     )}
                                   </div>
                                 </div>
 
-                                <div className="shrink-0">
-                                  {markedStatus ? (
-                                    <span
-                                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-                                      style={{
-                                        color:
-                                          markedStatus === 'Present'
-                                            ? 'var(--status-safe)'
-                                            : 'var(--status-risk)',
-                                        backgroundColor:
-                                          markedStatus === 'Present'
-                                            ? 'var(--status-safe-bg)'
-                                            : 'var(--status-risk-bg)',
-                                      }}
-                                    >
-                                      {markedStatus === 'Present' ? (
-                                        <Check className="h-3 w-3" />
-                                      ) : (
-                                        <X className="h-3 w-3" />
-                                      )}
-                                      {markedStatus}
-                                    </span>
-                                  ) : isNext ? (
-                                    <span
-                                      className="inline-block rounded-full px-2.5 py-1 text-[11px] font-semibold"
-                                      style={{
-                                        color: 'var(--brand-spine)',
-                                        backgroundColor: 'var(--brand-soft)',
-                                      }}
-                                    >
-                                      Up next
-                                    </span>
-                                  ) : isPast ? (
-                                    <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-mute)]">
-                                      Done
-                                    </span>
-                                  ) : (
-                                    <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-secondary)]">
-                                      Upcoming
+                                {/* Row 2: Full subject name — no truncate */}
+                                <h3 className="font-display text-[14.5px] sm:text-[15px] font-bold leading-snug break-words text-[var(--text-ink)]">
+                                  {subjectTitle}
+                                </h3>
+
+                                {/* Row 3: Room left + Faculty right */}
+                                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11.5px] text-[var(--text-mute)]">
+                                  <span className="inline-flex items-center gap-1.5 shrink-0 font-semibold text-[var(--text-secondary)]">
+                                    <MapPin className="h-3.5 w-3.5 text-[#F08A38] shrink-0" />
+                                    {roomLabel}
+                                  </span>
+                                  {cleanFaculty && (
+                                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                                      <User className="h-3.5 w-3.5 shrink-0" />
+                                      <span className="truncate">{cleanFaculty}</span>
                                     </span>
                                   )}
                                 </div>
