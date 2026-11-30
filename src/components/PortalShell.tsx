@@ -39,10 +39,12 @@ import {
   clearAllLocalData,
   DEFAULT_SETTINGS,
   loadCachedDateLogs,
+  loadCachedFacultyMap,
   loadCachedSnapshot,
   loadLastFullSyncAt,
   loadSealedSessionToken,
   loadSettings,
+  mergeFacultyMaps,
   saveCachedDateLogs,
   saveCachedSnapshot,
   saveLastFullSyncAt,
@@ -118,6 +120,106 @@ const SUBPAGE_TITLES: Partial<Record<NavPage, string>> = {
 const BATCH_CHUNK_SIZE = 10;
 const FULL_SYNC_STALE_MS = 24 * 60 * 60 * 1000;
 
+function mergeRoutineByDay(
+  prevWeekly: PortalSnapshot['weeklyRoutine'],
+  freshWeekly: PortalSnapshot['weeklyRoutine'],
+  freshDaily: PortalSnapshot['dailyRoutine'],
+  preserveWeekly: boolean,
+): PortalSnapshot['weeklyRoutine'] {
+  const byDay = new Map<number, PortalSnapshot['weeklyRoutine']>();
+  for (const slot of prevWeekly) {
+    const arr = byDay.get(slot.dayIndex) ?? [];
+    arr.push(slot);
+    byDay.set(slot.dayIndex, arr);
+  }
+
+  // Build room/faculty lookup from prev so fresh slots never regress metadata
+  const prevMetaBySub = new Map<string, { room: string; faculty: string }>();
+  for (const s of prevWeekly) {
+    const k = s.subjectShort.trim().toUpperCase();
+    const cur = prevMetaBySub.get(k);
+    prevMetaBySub.set(k, {
+      room: s.room || cur?.room || '',
+      faculty:
+        s.faculty && s.faculty.length > (cur?.faculty.length ?? 0)
+          ? s.faculty
+          : cur?.faculty || '',
+    });
+  }
+
+  const enrichList = (list: PortalSnapshot['weeklyRoutine']) =>
+    list.map((s) => {
+      const prevMeta = prevMetaBySub.get(s.subjectShort.trim().toUpperCase());
+      return {
+        ...s,
+        room: s.room || prevMeta?.room || '',
+        faculty:
+          prevMeta?.faculty && prevMeta.faculty.length > (s.faculty?.length ?? 0)
+            ? prevMeta.faculty
+            : s.faculty,
+      };
+    });
+
+  // Only overwrite a weekday when fresh has >= 1 slot for that day (never wipe days to 0)
+  if (!preserveWeekly) {
+    const freshByDay = new Map<number, PortalSnapshot['weeklyRoutine']>();
+    for (const slot of freshWeekly) {
+      const arr = freshByDay.get(slot.dayIndex) ?? [];
+      arr.push(slot);
+      freshByDay.set(slot.dayIndex, arr);
+    }
+    for (const [dayIdx, slots] of freshByDay.entries()) {
+      if (slots.length > 0) {
+        byDay.set(dayIdx, enrichList(slots));
+      }
+    }
+  }
+
+  // On Quick Sync (or when dailyRoutine has updates), backfill rooms/faculty into today's cached slots
+  const dailyByDay = new Map<number, PortalSnapshot['dailyRoutine']>();
+  for (const slot of freshDaily) {
+    const arr = dailyByDay.get(slot.dayIndex) ?? [];
+    arr.push(slot);
+    dailyByDay.set(slot.dayIndex, arr);
+  }
+  for (const [dayIdx, dSlots] of dailyByDay.entries()) {
+    if (dSlots.length === 0) continue;
+    const existing = byDay.get(dayIdx) ?? [];
+    if (existing.length === 0) {
+      byDay.set(dayIdx, enrichList(dSlots));
+    } else {
+      byDay.set(
+        dayIdx,
+        existing.map((slot) => {
+          const dailyMatch = dSlots.find(
+            (d) =>
+              d.subjectShort.toUpperCase() === slot.subjectShort.toUpperCase() &&
+              d.startMins === slot.startMins,
+          );
+          if (!dailyMatch) return slot;
+          return {
+            ...slot,
+            room: dailyMatch.room || slot.room,
+            faculty:
+              dailyMatch.faculty && dailyMatch.faculty.length > (slot.faculty?.length ?? 0)
+                ? dailyMatch.faculty
+                : slot.faculty,
+          };
+        }),
+      );
+    }
+  }
+
+  const out: PortalSnapshot['weeklyRoutine'] = [];
+  for (const dayIdx of [1, 2, 3, 4, 5, 6, 0]) {
+    const daySlots = byDay.get(dayIdx);
+    if (daySlots?.length) {
+      out.push(...[...daySlots].sort((a, b) => a.startMins - b.startMins));
+    }
+  }
+  return out;
+}
+
 function mergeSnapshotWithPrevious(
   fresh: PortalSnapshot,
   prev: PortalSnapshot | null,
@@ -149,26 +251,13 @@ function mergeSnapshotWithPrevious(
   const keepProfile = preserve('profile', Object.keys(prev.profile.academic).length > 0);
   const preserveWeekly = preserve('weeklyRoutine', prev.weeklyRoutine.length > 0);
 
-  // Backfill rooms/faculty into preserved weeklyRoutine from fresh dailyRoutine on quick syncs
-  const weeklyRoutine = preserveWeekly
-    ? prev.weeklyRoutine.map((slot) => {
-        const dailyMatch = fresh.dailyRoutine.find(
-          (d) =>
-            d.dayIndex === slot.dayIndex &&
-            d.subjectShort.toUpperCase() === slot.subjectShort.toUpperCase() &&
-            d.startMins === slot.startMins,
-        );
-        if (!dailyMatch) return slot;
-        return {
-          ...slot,
-          room: dailyMatch.room || slot.room,
-          faculty:
-            dailyMatch.faculty && dailyMatch.faculty.length > (slot.faculty?.length ?? 0)
-              ? dailyMatch.faculty
-              : slot.faculty,
-        };
-      })
-    : fresh.weeklyRoutine;
+  const weeklyRoutine = mergeRoutineByDay(
+    prev.weeklyRoutine,
+    fresh.weeklyRoutine,
+    fresh.dailyRoutine,
+    preserveWeekly,
+  );
+  const facultyBySubject = mergeFacultyMaps(prev.facultyBySubject, fresh.facultyBySubject);
 
   return {
     ...fresh,
@@ -202,6 +291,7 @@ function mergeSnapshotWithPrevious(
     notices: preserve('notices', prev.notices.length > 0) ? prev.notices : fresh.notices,
     holidays: preserve('holidays', prev.holidays.length > 0) ? prev.holidays : fresh.holidays,
     academic,
+    facultyBySubject,
     dateLogs: { ...prev.dateLogs, ...fresh.dateLogs },
   };
 }
@@ -374,9 +464,13 @@ export function PortalShell() {
         let moduleStatus: Partial<SyncModuleStatus> | undefined;
 
         const lastFullTs = loadLastFullSyncAt();
+        const scheduledWeekdays = new Set(
+          (baseSnap?.weeklyRoutine ?? []).map((s) => s.dayIndex),
+        );
         const missingCoreData =
           !baseSnap ||
-          (baseSnap.weeklyRoutine.length === 0 && baseSnap.academic.subjects.length === 0);
+          (baseSnap.weeklyRoutine.length === 0 && baseSnap.academic.subjects.length === 0) ||
+          scheduledWeekdays.size <= 1;
         const staleFullData = !lastFullTs || Date.now() - lastFullTs > FULL_SYNC_STALE_MS;
         const effectiveMode: 'quick' | 'full' =
           mode === 'full' || forceRebuild || missingCoreData || staleFullData ? 'full' : 'quick';
@@ -700,6 +794,10 @@ export function PortalShell() {
 
       const activeSnap: PortalSnapshot = {
         ...savedSnapshot,
+        facultyBySubject: mergeFacultyMaps(
+          loadCachedFacultyMap(),
+          savedSnapshot.facultyBySubject,
+        ),
         dateLogs: { ...savedSnapshot.dateLogs, ...cachedLogs },
       };
       setSnapshot(activeSnap);

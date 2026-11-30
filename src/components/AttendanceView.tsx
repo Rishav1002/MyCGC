@@ -300,6 +300,8 @@ export function AttendanceView({
         slot.subjectShort,
         matched?.facultyInitials || slot.faculty || '',
         facultyDirectory,
+        undefined,
+        slot.subjectName,
       );
 
       rows.push({
@@ -724,9 +726,9 @@ export function AttendanceView({
             </button>
           )}
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
           {displaySubjects.map((sub) => (
-            <ScrollRevealCard key={sub.shortCode}>
+            <ScrollRevealCard key={sub.shortCode} className="h-full">
               <SubjectCard
                 subject={sub}
                 goalPct={goalPct}

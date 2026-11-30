@@ -218,7 +218,7 @@ export interface TrendPoint {
   total: number;
 }
 
-function isFullFacultyName(name: string): boolean {
+export function isFullFacultyName(name: string): boolean {
   const cleaned = name.trim();
   return cleaned.length > 5 && (cleaned.includes(' ') || cleaned.includes('.'));
 }
@@ -248,7 +248,10 @@ function getInitialVariants(fullName: string): string[] {
     .replace(/\./g, ' ')
     .trim();
   const words = stripped.split(/\s+/).filter((w) => /^[A-Za-z]/.test(w));
-  if (words.length < 2) return [];
+  if (words.length === 0) return [];
+  if (words.length === 1) {
+    return Array.from(new Set([words[0][0].toUpperCase(), words[0].slice(0, 2).toUpperCase()]));
+  }
   const all = words.map((w) => w[0].toUpperCase()).join('');
   const firstLast = `${words[0][0].toUpperCase()}${words[words.length - 1][0].toUpperCase()}`;
   return Array.from(new Set([all, firstLast]));
@@ -271,8 +274,8 @@ export interface FacultyDirectory {
 }
 
 /**
- * Builds a unified faculty lookup across weeklyRoutine, dailyRoutine, and mentor info,
- * preferring full faculty names over initials.
+ * Builds a unified faculty lookup across persisted facultyBySubject, academic subjects,
+ * weeklyRoutine, dailyRoutine, and mentor info, preferring full faculty names over initials.
  */
 export function buildFacultyDirectory(snapshot: PortalSnapshot): FacultyDirectory {
   const byShort = new Map<string, string>();
@@ -288,14 +291,34 @@ export function buildFacultyDirectory(snapshot: PortalSnapshot): FacultyDirector
     }
   };
 
-  for (const slot of [...snapshot.weeklyRoutine, ...snapshot.dailyRoutine]) {
-    if (!slot.subjectShort || !slot.faculty) continue;
-    const code = slot.subjectShort.trim().toUpperCase();
-    const chosen = chooseRicherFaculty(byShort.get(code), slot.faculty);
+  const registerSubjectFaculty = (rawKey: string | undefined, faculty: string | undefined) => {
+    if (!rawKey || !faculty) return;
+    const key = rawKey.trim().replace(/\s+/g, ' ').toUpperCase();
+    if (!key) return;
+    const chosen = chooseRicherFaculty(byShort.get(key), faculty);
     if (chosen) {
-      byShort.set(code, chosen);
+      byShort.set(key, chosen);
       registerFull(chosen);
     }
+  };
+
+  if (snapshot.facultyBySubject) {
+    for (const [k, v] of Object.entries(snapshot.facultyBySubject)) {
+      registerSubjectFaculty(k, v);
+    }
+  }
+
+  for (const sub of snapshot.academic?.subjects ?? []) {
+    if (!sub.faculty) continue;
+    registerSubjectFaculty(sub.courseCode, sub.faculty);
+    registerSubjectFaculty(sub.shortCode, sub.faculty);
+    registerSubjectFaculty(sub.fullName, sub.faculty);
+  }
+
+  for (const slot of [...snapshot.weeklyRoutine, ...snapshot.dailyRoutine]) {
+    if (!slot.faculty) continue;
+    registerSubjectFaculty(slot.subjectShort, slot.faculty);
+    registerSubjectFaculty(slot.subjectName, slot.faculty);
   }
 
   if (snapshot.mentor?.name) {
@@ -306,17 +329,31 @@ export function buildFacultyDirectory(snapshot: PortalSnapshot): FacultyDirector
 }
 
 /**
- * Resolves full faculty name from direct subject lookup, Lab/Theory paired code,
- * or unambiguous faculty initials match.
+ * Resolves full faculty name in priority order:
+ * 1. Exact match in facultyBySubject / routine / academic by courseCode, shortCode, or fullName
+ * 2. Theory/Lab paired code match (e.g. APPL <-> APP, FAIL <-> FAI)
+ * 3. Initials match against all known full faculty names in the snapshot
+ * 4. Raw initials fallback only when no full name exists anywhere on the ERP
  */
 export function resolveFacultyName(
   shortCode: string,
   fallbackInitials: string,
   directory: FacultyDirectory,
+  courseCode?: string,
+  fullName?: string,
 ): string {
   const code = shortCode.trim().toUpperCase();
-  const direct = directory.byShort.get(code);
-  if (direct && isFullFacultyName(direct)) return formatFacultyDisplayName(direct);
+  const cCode = courseCode?.trim().toUpperCase() || '';
+  const fName = fullName?.trim().replace(/\s+/g, ' ').toUpperCase() || '';
+
+  const directCandidates = [
+    cCode ? directory.byShort.get(cCode) : undefined,
+    code ? directory.byShort.get(code) : undefined,
+    fName ? directory.byShort.get(fName) : undefined,
+  ].filter((v): v is string => Boolean(v));
+
+  const bestFullDirect = directCandidates.find((v) => isFullFacultyName(v));
+  if (bestFullDirect) return formatFacultyDisplayName(bestFullDirect);
 
   const initKey = fallbackInitials.replace(/[^A-Za-z]/g, '').toUpperCase();
 
@@ -330,7 +367,7 @@ export function resolveFacultyName(
     }
   }
 
-  // Resolve unambiguous initials from other slots in the student's schedule
+  // Resolve unambiguous initials from known full faculty names across the snapshot
   if (initKey) {
     const matches = directory.initialsToFull.get(initKey);
     if (matches && matches.size === 1) {
@@ -338,7 +375,10 @@ export function resolveFacultyName(
     }
   }
 
-  return direct ? formatFacultyDisplayName(direct) : fallbackInitials.trim() || 'Faculty';
+  const bestAnyDirect = directCandidates[0];
+  return bestAnyDirect
+    ? formatFacultyDisplayName(bestAnyDirect)
+    : fallbackInitials.trim() || 'Faculty';
 }
 
 /**
@@ -378,7 +418,9 @@ export function deriveSubjectsAndTrend(snapshot: PortalSnapshot): {
         cur.absent += 1;
       }
       cumTotal += 1;
-      if (!cur.faculty && entry.facultyInitials) cur.faculty = entry.facultyInitials;
+      if (entry.facultyInitials) {
+        cur.faculty = chooseRicherFaculty(cur.faculty, entry.facultyInitials);
+      }
       counts.set(code, cur);
     }
 
@@ -438,7 +480,13 @@ export function deriveSubjectsAndTrend(snapshot: PortalSnapshot): {
       shortCode: code,
       courseCode: acad?.courseCode || code,
       fullName: acad?.fullName || code,
-      faculty: resolveFacultyName(code, logStat?.faculty || '', facultyDir),
+      faculty: resolveFacultyName(
+        code,
+        logStat?.faculty || '',
+        facultyDir,
+        acad?.courseCode,
+        acad?.fullName,
+      ),
       type: chart?.type || logStat?.type || 'Theory',
       present,
       absent,

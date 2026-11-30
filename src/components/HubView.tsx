@@ -111,6 +111,31 @@ export function HubView({
     return { pending, paid, pendingSum, paidSum, total, paidPct };
   }, [snapshot.fees]);
 
+  const assignmentList = useMemo(() => {
+    const raw = snapshot.academic.assignments ?? [];
+    const seen = new Set<string>();
+    return raw.filter((asg) => {
+      const key = `${asg.subjectShort}|${asg.title}|${asg.dueDate}`.trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [snapshot.academic.assignments]);
+  const assignmentTotals = useMemo(() => {
+    if (assignmentList.length > 0) {
+      const submitted = assignmentList.filter((a) => a.status === 'Submitted').length;
+      return { submitted, total: assignmentList.length };
+    }
+    return {
+      submitted: snapshot.academic.submittedAssignments,
+      total: snapshot.academic.totalAssignments,
+    };
+  }, [
+    assignmentList,
+    snapshot.academic.submittedAssignments,
+    snapshot.academic.totalAssignments,
+  ]);
+
   // Map full/course names -> concise short codes so Notes filters never duplicate subjects
   const subjectShortMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -408,42 +433,52 @@ export function HubView({
       {/* ACADEMIC */}
       {section === 'academic' && (
         <div className="space-y-4">
-          <div className="spine-card p-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-base font-bold text-[var(--text-ink)]">Academic</h2>
-              <span
-                className="tnum rounded-full px-3 py-1 text-xs font-semibold"
-                style={{ color: 'var(--status-safe)', backgroundColor: 'var(--status-safe-bg)' }}
-              >
-                {snapshot.academic.submittedAssignments}/{snapshot.academic.totalAssignments} submitted
-              </span>
-            </div>
-
+          <div className="spine-card p-4 sm:p-5 space-y-3">
+            {/* Row 1: Full-width 3-col capsule on mobile/tablet, compact inline on desktop */}
             <div
               data-no-tab-swipe
-              className="spine-segment max-w-full overflow-x-auto no-scrollbar"
+              className="grid grid-cols-3 md:inline-flex w-full md:w-auto items-center gap-1 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-1"
             >
               <button
                 type="button"
                 onClick={() => setAcadTab('syllabus')}
-                className={`spine-seg-btn ${acadTab === 'syllabus' ? 'active' : ''}`}
+                className={`spine-seg-btn !px-1.5 sm:!px-3.5 md:!px-4 !py-1.5 whitespace-nowrap text-center !text-[11px] sm:!text-xs !font-bold ${
+                  acadTab === 'syllabus' ? 'active' : ''
+                }`}
               >
                 Syllabus
               </button>
               <button
                 type="button"
                 onClick={() => setAcadTab('assignments')}
-                className={`spine-seg-btn ${acadTab === 'assignments' ? 'active' : ''}`}
+                className={`spine-seg-btn !px-1.5 sm:!px-3.5 md:!px-4 !py-1.5 whitespace-nowrap text-center !text-[11px] sm:!text-xs !font-bold ${
+                  acadTab === 'assignments' ? 'active' : ''
+                }`}
               >
-                Assignments ({snapshot.academic.assignments?.length ?? snapshot.academic.totalAssignments})
+                Assignments ({assignmentTotals.total})
               </button>
               <button
                 type="button"
                 onClick={() => setAcadTab('notes')}
-                className={`spine-seg-btn ${acadTab === 'notes' ? 'active' : ''}`}
+                className={`spine-seg-btn !px-1.5 sm:!px-3.5 md:!px-4 !py-1.5 whitespace-nowrap text-center !text-[11px] sm:!text-xs !font-bold ${
+                  acadTab === 'notes' ? 'active' : ''
+                }`}
               >
                 Notes ({normalizedNotes.length})
               </button>
+            </div>
+
+            {/* Row 2: Completion Status Strip */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-xs font-medium text-[var(--text-mute)]">
+                Assignment Completion
+              </span>
+              <span
+                className="tnum rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap shrink-0"
+                style={{ color: 'var(--status-safe)', backgroundColor: 'var(--status-safe-bg)' }}
+              >
+                {assignmentTotals.submitted}/{assignmentTotals.total} submitted
+              </span>
             </div>
           </div>
 
@@ -485,13 +520,13 @@ export function HubView({
 
           {acadTab === 'assignments' && (
             <div className="spine-card overflow-hidden">
-              {(snapshot.academic.assignments?.length ?? 0) === 0 ? (
+              {assignmentList.length === 0 ? (
                 <div className="p-5 text-xs text-[var(--text-mute)] tnum">
-                  {snapshot.academic.submittedAssignments}/{snapshot.academic.totalAssignments} submitted.
+                  {assignmentTotals.submitted}/{assignmentTotals.total} submitted.
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--border-rule)]">
-                  {snapshot.academic.assignments!.map((asg) => {
+                  {assignmentList.map((asg) => {
                     const done = asg.status === 'Submitted';
                     return (
                       <div

@@ -19,7 +19,12 @@ import type {
   RoutineSlot,
   SyllabusItem,
 } from '@/types/portal';
-import { parseFlexibleDateToIso, parseTimeRange } from '@/lib/attendance-math';
+import {
+  formatFacultyDisplayName,
+  isFullFacultyName,
+  parseFlexibleDateToIso,
+  parseTimeRange,
+} from '@/lib/attendance-math';
 
 function clean(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -143,7 +148,14 @@ function parseLectureUl(
     const lectureType = subMatch ? subMatch[2].trim() : 'T';
     const timeRange = clean($(li).find('.stp-detail p').text());
     const statusText = clean($(li).find('.fac-status .status').text());
-    const facultyInitials = clean($(li).find('.fac-status p').text());
+    const facultyText = clean($(li).find('.fac-status p').text());
+    const facultyAttr = clean(
+      $(li).find('.fac-status p').attr('title') ||
+        $(li).find('.fac-status').attr('title') ||
+        '',
+    );
+    const facultyInitials =
+      facultyAttr && isFullFacultyName(facultyAttr) ? facultyAttr : facultyText;
     const numText = clean($(li).find('.num').text());
 
     entries.push({
@@ -323,12 +335,25 @@ export function parseWeeklyTimeTable(html: string): RoutineSlot[] {
 
           const m = rawText.match(/^([A-Za-z0-9]+)\(([^)]+)\)$/);
           const subjectShort = m ? m[1] : rawText;
-          const facultyFull = clean(
-            link3.attr('title') ||
-              link3.parent().attr('title') ||
-              td.attr('title') ||
-              (m ? m[2] : ''),
-          );
+          const attrTitles = block
+            .find('[title]')
+            .map((____, el) => $(el).attr('title') || '')
+            .get()
+            .filter((t) => isFullFacultyName(t));
+          const candidateFaculties = [
+            link3.attr('title'),
+            link3.parent().attr('title'),
+            block.attr('title'),
+            td.attr('title'),
+            ...attrTitles,
+            m ? m[2] : '',
+          ]
+            .map((t) => clean(t || ''))
+            .filter(Boolean);
+          const facultyFull =
+            candidateFaculties.find((c) => isFullFacultyName(c)) ||
+            candidateFaculties[0] ||
+            '';
           const batch = clean(block.find('a[id$="_LinkButton1"]').first().text());
           const topic = clean(block.find('a[id$="_LinkButton4"]').first().attr('title') || '');
 
@@ -362,22 +387,44 @@ export function parseWeeklyTimeTable(html: string): RoutineSlot[] {
   return slots;
 }
 
-export function parseDailyTimeTable(html: string, dayIndex: number, dayName: string): RoutineSlot[] {
+export function parseDailyTimeTableVerified(
+  html: string,
+  dayIndex: number,
+  dayName: string,
+  expectedIsoDate?: string,
+): { slots: RoutineSlot[]; mismatch: boolean } {
   const $ = cheerio.load(html);
+  if (expectedIsoDate) {
+    const inputVal = clean(
+      $('input[name="ctl00$ContentPlaceHolder1$txtTimeTableDate"]').attr('value') || '',
+    );
+    const inputIso = parseFlexibleDateToIso(inputVal);
+    if (inputIso && inputIso !== expectedIsoDate) {
+      return { slots: [], mismatch: true };
+    }
+  }
+
   const slots: RoutineSlot[] = [];
 
   $('#ctl00_ContentPlaceHolder1_dlTimeTable tr').each((_, tr) => {
     const one = clean($(tr).find('td.one').text());
-    const two = clean($(tr).find('td.two').text()).split(' ')[0] || '';
+    const twoText = clean($(tr).find('td.two').text());
+    const two = twoText.split(/\s+/)[0] || '';
+    const twoTitle = clean($(tr).find('td.two').attr('title') || $(tr).find('td.two [title]').attr('title') || '');
     const three = clean($(tr).find('td.three').text());
     const four = clean($(tr).find('td.four').text());
+    const fourTitle = clean($(tr).find('td.four').attr('title') || $(tr).find('td.four [title]').attr('title') || '');
     const five = clean($(tr).find('td.five').text());
     if (!one || !two) return;
 
     const typeMatch = three.match(/\(([^)]+(?:\([^)]*\))?)\)\s*$/);
     const lectureType = typeMatch ? typeMatch[1].trim() : 'T';
     const { startMins, endMins } = parseTimeRange(three);
-    const faculty = clean(four.split('-')[0] || four);
+    const facultyFromText = clean(four.split('-')[0] || four);
+    const faculty =
+      fourTitle && isFullFacultyName(fourTitle) && (!isFullFacultyName(facultyFromText) || fourTitle.length > facultyFromText.length)
+        ? fourTitle
+        : facultyFromText;
     const rawRoom = clean(five || (four.includes('-') ? four.split('-').slice(1).join('-') : ''));
     const room = /^(?:-|n\/a|tba|nil|null)$/i.test(rawRoom) ? '' : rawRoom;
 
@@ -386,7 +433,7 @@ export function parseDailyTimeTable(html: string, dayIndex: number, dayName: str
       dayIndex,
       dayName,
       subjectShort: two,
-      subjectName: two,
+      subjectName: twoTitle.length > two.length ? twoTitle : two,
       timeRange: three.replace(/\s*-\s*\(.*$/, '').trim(),
       startMins,
       endMins,
@@ -396,7 +443,50 @@ export function parseDailyTimeTable(html: string, dayIndex: number, dayName: str
     });
   });
 
-  return slots;
+  return { slots, mismatch: false };
+}
+
+export function parseDailyTimeTable(html: string, dayIndex: number, dayName: string): RoutineSlot[] {
+  return parseDailyTimeTableVerified(html, dayIndex, dayName).slots;
+}
+
+/**
+ * Extracts subject -> full faculty mappings from general ERP summary/legend tables
+ * (e.g., StudentMasterTimeTable legend rows or course/faculty tables).
+ */
+export function extractFacultyMapFromHtml(html: string): Record<string, string> {
+  const $ = cheerio.load(html);
+  const out: Record<string, string> = {};
+  const honorificRe = /^(?:dr|prof|mr|mrs|ms|miss|er)\.?\s+[a-z]/i;
+
+  $('table tr').each((_, tr) => {
+    const cells = $(tr).children('td');
+    if (cells.length < 2 || cells.length > 8) return;
+    const texts = cells.map((__, td) => clean($(td).text())).get().filter(Boolean);
+    if (texts.length < 2) return;
+
+    const facText = texts.find((t) => honorificRe.test(t) && isFullFacultyName(t));
+    if (!facText) return;
+
+    const formattedFac = formatFacultyDisplayName(facText);
+    for (const cellText of texts) {
+      if (cellText === facText) continue;
+      if (/^\d{1,3}$/.test(cellText)) continue;
+      if (cellText.length <= 80) {
+        const key = cellText.toUpperCase();
+        if (!out[key] || formattedFac.length > out[key].length) {
+          out[key] = formattedFac;
+        }
+        const m = cellText.match(/^([A-Za-z0-9]+)\s*\(\s*([^)]+)\s*\)$/);
+        if (m) {
+          out[m[1].toUpperCase()] = formattedFac;
+          out[m[2].toUpperCase()] = formattedFac;
+        }
+      }
+    }
+  });
+
+  return out;
 }
 
 export function parseProfile(html: string): {
@@ -655,6 +745,20 @@ export function parseAcademicHome(html: string): AcademicHubData {
     const syllabusPct = parseNumber(clean($(card).find('h3.txt-green').text()));
     const href = anchor.attr('href') || '#';
 
+    const facCandidates = $(card)
+      .find('p, h4, h5, span, small, [title]')
+      .map((__, el) => {
+        const raw = clean($(el).attr('title') || $(el).text());
+        return raw.replace(/^(?:faculty|teacher|instructor|by)\s*[:\-]\s*/i, '').trim();
+      })
+      .get()
+      .filter((t) => {
+        if (!t || t === fullName || t === shortCode || t === courseCode || t === weeklyDays) return false;
+        if (/^\d+%?$/.test(t) || /days?\s*\/\s*week|syllabus|assignment/i.test(t)) return false;
+        return isFullFacultyName(t);
+      });
+    const faculty = facCandidates.find((t) => /^(?:dr|prof|mr|mrs|ms|miss|er)\.?\s+/i.test(t)) || facCandidates[0] || '';
+
     subjects.push({
       shortCode,
       courseCode,
@@ -662,6 +766,7 @@ export function parseAcademicHome(html: string): AcademicHubData {
       weeklyDays,
       syllabusPct,
       detailUrl: href !== '#' ? new URL(href, 'https://student.cgc.ac.in/AcademicDash/StudentUI/').toString() : '#',
+      ...(faculty ? { faculty: formatFacultyDisplayName(faculty) } : {}),
     });
   });
 
@@ -716,6 +821,7 @@ export function parseSubjectDetailsPage(
   html: string,
   subjectShort: string,
 ): {
+  faculty?: string;
   notes: EContentItem[];
   assignments: AssignmentItem[];
   syllabi: SyllabusItem[];
@@ -724,6 +830,22 @@ export function parseSubjectDetailsPage(
   const notes: EContentItem[] = [];
   const assignments: AssignmentItem[] = [];
   const syllabi: SyllabusItem[] = [];
+
+  let faculty = '';
+  const honorificRe = /\b(?:dr|prof|mr|mrs|ms|miss|er)\.?\s+[a-z][a-z.\s]{2,}/i;
+  $('[id*="faculty" i], [id*="teacher" i], [id*="instructor" i], span, p, h4, h5, td').each((_, el) => {
+    const txt = clean($(el).text());
+    if (!txt || txt.length > 90) return;
+    const labelMatch = txt.match(/(?:faculty|teacher|instructor|taken\s+by)\s*[:\-]\s*(.+)$/i);
+    if (labelMatch && isFullFacultyName(labelMatch[1])) {
+      faculty = formatFacultyDisplayName(labelMatch[1]);
+      return false;
+    }
+    const honMatch = txt.match(honorificRe);
+    if (honMatch && !faculty && isFullFacultyName(honMatch[0])) {
+      faculty = formatFacultyDisplayName(honMatch[0]);
+    }
+  });
 
   // 1. E-Content / Notes tab (#econtent)
   $('#econtent tr, #econtent .well, #econtent .card').each((_, el) => {
@@ -801,7 +923,7 @@ export function parseSubjectDetailsPage(
     });
   });
 
-  return { notes, assignments, syllabi };
+  return { ...(faculty ? { faculty } : {}), notes, assignments, syllabi };
 }
 
 export function parseNotices(html: string): NoticeItem[] {

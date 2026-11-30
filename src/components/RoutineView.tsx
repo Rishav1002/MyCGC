@@ -1,14 +1,21 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { CalendarDays, Clock, LayoutGrid, List, MapPin, UserRound } from 'lucide-react';
+import { CalendarDays, Coffee, LayoutGrid, List, MapPin, User } from 'lucide-react';
 import {
   buildFacultyDirectory,
   getNextRoutineSlot,
   normalizeLectureKind,
   resolveFacultyName,
 } from '@/lib/attendance-math';
+import { toTitleCase } from '@/lib/format';
 import type { PortalSnapshot, RoutineSlot } from '@/types/portal';
+
+function formatMins24h(mins: number): string {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
 
 const DAYS = [
   { idx: 1, short: 'Mon', full: 'Monday' },
@@ -131,8 +138,8 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
           </div>
         </div>
 
-        {/* All 7 Days (Mon-Sun) always visible cleanly without horizontal cutoff */}
-        <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+        {/* Cleanly proportioned Day Filter Pills (7-col compact grid on phones, compact flex pills on sm+) */}
+        <div className="grid grid-cols-7 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
           {DAYS.map((d) => {
             const active = selectedDay === d.idx && viewMode === 'cards';
             const isToday = d.idx === todayDayIdx;
@@ -146,28 +153,32 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                   if (viewMode === 'grid') setViewMode('cards');
                 }}
                 aria-label={`${d.full}, ${count} lectures`}
-                className={`relative min-h-[46px] sm:min-h-[40px] rounded-[14px] sm:rounded-full px-1 sm:px-2.5 py-1.5 border transition-colors flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 ${
+                className={`relative min-h-[46px] sm:min-h-[38px] sm:w-auto sm:min-w-[84px] rounded-[14px] sm:rounded-full px-1 sm:px-3.5 py-1.5 sm:py-2 border transition-colors flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-0 ${
                   active
                     ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)] shadow-sm'
                     : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
                 }`}
               >
-                <span className="text-[11px] sm:text-xs font-bold leading-none">{d.short}</span>
+                <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold leading-none">
+                  {isToday && (
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                        active ? 'bg-white' : 'bg-[var(--brand-spine)]'
+                      }`}
+                    />
+                  )}
+                  <span>{d.short}</span>
+                </span>
                 <span
-                  className={`tnum text-[10px] sm:text-[11px] leading-none ${
-                    active ? 'text-white/85' : 'text-[var(--text-mute)]'
+                  className={`sm:ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold leading-none tnum ${
+                    active
+                      ? 'bg-black/15 text-[#101218]'
+                      : 'bg-[var(--bg-paper)] text-[var(--text-mute)]'
                   }`}
                 >
                   {count}
                 </span>
-                {isToday && (
-                  <span
-                    aria-hidden="true"
-                    className={`h-1.5 w-1.5 rounded-full sm:ml-0.5 ${
-                      active ? 'bg-white' : 'bg-[var(--brand-spine)]'
-                    }`}
-                  />
-                )}
               </button>
             );
           })}
@@ -186,77 +197,128 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
             </p>
           </div>
         ) : (
-          <div className="spine-card overflow-hidden divide-y divide-[var(--border-rule)]">
-            {daySlots.map((slot) => {
+          <div className="space-y-3">
+            {daySlots.map((slot, idx) => {
               const isLive = live === slot;
               const isNext = next === slot;
-              const stripe = isLive || isNext ? 'var(--brand-spine)' : 'var(--border-strong)';
+              const isLast = idx === daySlots.length - 1;
               const durationMins = Math.max(0, slot.endMins - slot.startMins);
-              const isDoubleLab = durationMins >= 85;
+
+              const nextSlot = !isLast ? daySlots[idx + 1] : null;
+              const gapMins =
+                nextSlot && slot.endMins > 0 && nextSlot.startMins > 0
+                  ? nextSlot.startMins - slot.endMins
+                  : 0;
+              const hasBreakAfter = gapMins > 15;
+
+              const timeParts = slot.timeRange.split(/\s*(?:to|-|–)\s*/i);
+              const startLabel =
+                slot.startMins > 0 ? formatMins24h(slot.startMins) : (timeParts[0] || slot.timeRange).trim();
+              const endLabel =
+                slot.endMins > 0 ? formatMins24h(slot.endMins) : (timeParts[1] || '').trim();
+
+              const subjectTitle =
+                slot.subjectName.trim().toUpperCase() === slot.subjectShort.trim().toUpperCase()
+                  ? slot.subjectName
+                  : toTitleCase(slot.subjectName);
+
+              const resolvedFac = resolveFacultyName(
+                slot.subjectShort,
+                slot.faculty,
+                facultyDir,
+                undefined,
+                slot.subjectName,
+              );
+              const facultyDisplay =
+                resolvedFac && resolvedFac !== 'Faculty' ? resolvedFac : 'Faculty pending';
 
               return (
-                <div
-                  key={`${slot.dayIndex}-${slot.index}-${slot.timeRange}-${slot.subjectShort}`}
-                  className={`flex items-stretch ${isDoubleLab ? 'min-h-[96px]' : 'min-h-[72px]'}`}
-                >
-                  <div className="w-1 shrink-0" style={{ backgroundColor: stripe }} />
-                  <div className="flex-1 p-4 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-4 items-start md:items-center">
-                    {/* Time + Duration */}
-                    <div className="md:col-span-3 flex items-center justify-between md:block gap-2">
-                      <div className="tnum text-sm font-bold text-[var(--text-ink)] inline-flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 text-[var(--text-mute)] shrink-0" />
-                        <span>{slot.timeRange}</span>
-                      </div>
-                      <div className="text-[11px] text-[var(--text-mute)] tnum md:mt-0.5">
-                        {durationMins > 0 ? `${durationMins} min` : slot.lectureType}
-                      </div>
+                <div key={`${slot.dayIndex}-${slot.index}-${slot.timeRange}-${slot.subjectShort}`}>
+                  <div className="flex gap-3 items-stretch">
+                    {/* Left Timeline Rail */}
+                    <div className="w-[48px] sm:w-[54px] shrink-0 flex flex-col items-end pt-3 tnum">
+                      <span
+                        className={`text-xs font-bold leading-none ${
+                          isLive ? 'text-[#2D46C9] dark:text-[#6F8BFF]' : 'text-[var(--text-ink)]'
+                        }`}
+                      >
+                        {startLabel}
+                      </span>
+                      {endLabel && (
+                        <span className="text-[10.5px] text-[var(--text-mute)] mt-1 leading-none">
+                          {endLabel}
+                        </span>
+                      )}
+                      {!isLast && (
+                        <div
+                          aria-hidden="true"
+                          className={`w-[2px] flex-1 mt-2 mr-1 rounded-full ${
+                            isLive ? 'bg-[#2D46C9]' : 'bg-[var(--border-rule)]'
+                          }`}
+                        />
+                      )}
                     </div>
 
-                    {/* Subject Details */}
-                    <div className="md:col-span-5 space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[var(--bg-inset)] text-[var(--text-ink)] border border-[var(--border-rule)]">
-                          {slot.subjectShort}
-                        </span>
-                        <span className="text-xs text-[var(--text-mute)]">
-                          {slot.lectureType}
-                        </span>
-                        {isLive && (
-                          <span
-                            className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                            style={{
-                              color: 'var(--status-safe)',
-                              backgroundColor: 'var(--status-safe-bg)',
-                            }}
-                          >
-                            Live now
+                    {/* Right Lecture Glass Card */}
+                    <article
+                      className={`spine-card flex-1 min-w-0 !rounded-[22px] p-3.5 sm:p-4 space-y-2 ${
+                        isLive ? 'ring-1 ring-[#2D46C9]/80' : ''
+                      }`}
+                    >
+                      {/* Row 1: Short-code chip + Live/Up-next pill & duration */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[var(--bg-inset)] text-[var(--text-ink)] border border-[var(--border-rule)]">
+                            {slot.subjectShort}
                           </span>
-                        )}
-                        {isNext && !isLive && (
-                          <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
-                            Up next
+                          {isLive && (
+                            <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#2D46C9] text-white">
+                              Live
+                            </span>
+                          )}
+                          {isNext && !isLive && (
+                            <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
+                              Up next
+                            </span>
+                          )}
+                        </div>
+                        {durationMins > 0 && (
+                          <span className="tnum text-[11px] font-semibold text-[var(--text-mute)] shrink-0">
+                            {durationMins} min
                           </span>
                         )}
                       </div>
-                      <h3 className="text-sm font-bold text-[var(--text-ink)] leading-snug">
-                        {slot.subjectName}
+
+                      {/* Row 2: Unclipped Full Subject Name */}
+                      <h3 className="font-display text-[15px] font-bold leading-snug text-[var(--text-ink)] break-words">
+                        {subjectTitle}
                       </h3>
-                    </div>
 
-                    {/* Room & Faculty */}
-                    <div className="md:col-span-4 pt-2 border-t border-[var(--border-subtle)] md:border-0 md:pt-0 flex flex-wrap md:flex-col md:items-end justify-between gap-1.5 text-xs">
-                      <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-ink)]">
-                        <MapPin className="h-3.5 w-3.5 text-[var(--text-mute)] shrink-0" />
-                        {resolveRoom(slot) || '—'}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[var(--text-mute)]">
-                        <UserRound className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">
-                          {resolveFacultyName(slot.subjectShort, slot.faculty, facultyDir) || 'Faculty pending'}
+                      {/* Row 3: Room & Full Faculty Footer */}
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11.5px] text-[var(--text-mute)]">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)] shrink-0">
+                          <MapPin className="h-3.5 w-3.5 text-[var(--brand-spine)] shrink-0" />
+                          <span>{resolveRoom(slot) || '—'}</span>
                         </span>
-                      </span>
-                    </div>
+                        <span className="inline-flex items-center gap-1.5 min-w-0" title={facultyDisplay}>
+                          <User className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{facultyDisplay}</span>
+                        </span>
+                      </div>
+                    </article>
                   </div>
+
+                  {/* Inline Break Pill (gap > 15 mins) */}
+                  {hasBreakAfter && nextSlot && (
+                    <div className="pl-[60px] sm:pl-[66px] pt-2.5">
+                      <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-3 py-1 text-[11px] font-semibold text-[var(--text-mute)] tnum">
+                        <Coffee className="h-3.5 w-3.5 text-[var(--brand-spine)] shrink-0" />
+                        <span>
+                          Break · {formatMins24h(slot.endMins)} – {formatMins24h(nextSlot.startMins)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

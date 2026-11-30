@@ -7,6 +7,7 @@ const SETTINGS_KEY = 'cgc_pulse_settings_v1';
 const LAST_STUDENT_KEY = 'cgc_mate_student_hint_v1';
 const SEALED_SESSION_KEY = 'cgc_mate_sealed_session_v1';
 const LAST_FULL_SYNC_KEY = 'cgc_mate_last_full_sync_v1';
+const FACULTY_MAP_KEY = 'cgc_mate_faculty_map_v1';
 const LEGACY_CREDS_KEY = 'cgc_pulse_creds_v1';
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -28,11 +29,58 @@ export function purgeLegacyCredentials(): void {
   }
 }
 
+export function mergeFacultyMaps(
+  existing?: Record<string, string> | null,
+  incoming?: Record<string, string> | null,
+): Record<string, string> {
+  const merged: Record<string, string> = { ...(existing || {}) };
+  if (!incoming) return merged;
+  for (const [k, v] of Object.entries(incoming)) {
+    const key = k.trim();
+    const val = v.trim();
+    if (!key || !val) continue;
+    const prev = merged[key];
+    if (!prev || val.length > prev.length) {
+      merged[key] = val;
+    }
+  }
+  return merged;
+}
+
+export function loadCachedFacultyMap(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(FACULTY_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCachedFacultyMap(map: Record<string, string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(FACULTY_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export async function loadCachedSnapshot(): Promise<PortalSnapshot | null> {
   purgeLegacyCredentials();
   try {
     const snap = await get<PortalSnapshot>(SNAPSHOT_KEY);
-    return snap || null;
+    if (!snap) return null;
+    const persistedFaculty = loadCachedFacultyMap();
+    if (Object.keys(persistedFaculty).length > 0) {
+      return {
+        ...snap,
+        facultyBySubject: mergeFacultyMaps(persistedFaculty, snap.facultyBySubject),
+      };
+    }
+    return snap;
   } catch {
     return null;
   }
@@ -40,7 +88,14 @@ export async function loadCachedSnapshot(): Promise<PortalSnapshot | null> {
 
 export async function saveCachedSnapshot(snapshot: PortalSnapshot): Promise<void> {
   try {
-    await set(SNAPSHOT_KEY, snapshot);
+    const mergedFaculty = mergeFacultyMaps(loadCachedFacultyMap(), snapshot.facultyBySubject);
+    if (Object.keys(mergedFaculty).length > 0) {
+      saveCachedFacultyMap(mergedFaculty);
+    }
+    await set(SNAPSHOT_KEY, {
+      ...snapshot,
+      ...(Object.keys(mergedFaculty).length > 0 ? { facultyBySubject: mergedFaculty } : {}),
+    });
   } catch {
     // Ignore storage quota errors gracefully
   }
@@ -192,6 +247,7 @@ export async function clearAllLocalData(): Promise<void> {
       localStorage.removeItem(LAST_STUDENT_KEY);
       localStorage.removeItem(SEALED_SESSION_KEY);
       localStorage.removeItem(LAST_FULL_SYNC_KEY);
+      localStorage.removeItem(FACULTY_MAP_KEY);
       sessionStorage.removeItem(SEALED_SESSION_KEY);
     } catch {
       // Ignore

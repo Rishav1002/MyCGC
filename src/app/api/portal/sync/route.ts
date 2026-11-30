@@ -13,11 +13,13 @@ import {
   sealCredentials,
 } from '@/lib/erp/session';
 import {
+  extractFacultyMapFromHtml,
   isValidAttendancePageHtml,
   parseAcademicHome,
   parseAttendancePage,
   parseChartData,
   parseDailyTimeTable,
+  parseDailyTimeTableVerified,
   parseDashboard,
   parseEcontentPage,
   parseExamDatesheet,
@@ -33,8 +35,10 @@ import {
 } from '@/lib/erp/parsers';
 import {
   formatDateMomentLl,
+  formatFacultyDisplayName,
   getIstNowParts,
   getWeekWeekdayIsos,
+  isFullFacultyName,
   normalizeLectureKind,
 } from '@/lib/attendance-math';
 import type {
@@ -236,40 +240,94 @@ export async function POST(req: Request) {
     const chartData = validChartRes ? parseChartData(validChartRes.text) : { subjects: [], lab: [], theory: [], workshop: [] };
     const weeklyRoutine = validWeekTtRes ? parseWeeklyTimeTable(validWeekTtRes.text) : [];
     const dailyRoutine = validDailyTtRes
-      ? parseDailyTimeTable(validDailyTtRes.text, istNow.dayIndex, istNow.dayName)
+      ? parseDailyTimeTable(validDailyTtRes.text, istNow.dayIndex, istNow.dayName).map((s) => ({
+          ...s,
+          dateLabel: formatDateMomentLl(todayIso),
+        }))
       : [];
 
-    // Fetch remaining Mon..Sat weekday rooms & full faculty from TimeTable.aspx during full sync
+    const extraHtmlFaculty: Record<string, string> = {};
+    const absorbHtmlFaculty = (html: string | undefined) => {
+      if (!html) return;
+      const found = extractFacultyMapFromHtml(html);
+      for (const [k, v] of Object.entries(found)) {
+        if (!extraHtmlFaculty[k] || v.length > extraHtmlFaculty[k].length) {
+          extraHtmlFaculty[k] = v;
+        }
+      }
+    };
+    absorbHtmlFaculty(validWeekTtRes?.text);
+    absorbHtmlFaculty(validDailyTtRes?.text);
+    absorbHtmlFaculty(attRes.text);
+    absorbHtmlFaculty(validAcademicRes?.text);
+
+    // Fetch ALL remaining Mon..Sat weekdays of the current week from TimeTable.aspx during Full Sync
+    // using bounded concurrency (4 workers) + sequential chained-ViewState fallback for any mismatch.
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const allWeekDailySlots: RoutineSlot[] = [...dailyRoutine];
-    if (syncMode === 'full' && validDailyTtRes && weeklyRoutine.length > 0) {
+    if (syncMode === 'full' && validDailyTtRes) {
       let ttInputs = extractHiddenInputs(validDailyTtRes.text);
-      const scheduledDays = new Set(weeklyRoutine.map((s) => s.dayIndex));
       const otherWeekdays = getWeekWeekdayIsos(todayIso).filter(
-        (w) => w.dayIndex !== istNow.dayIndex && scheduledDays.has(w.dayIndex),
+        (w) => w.dayIndex !== istNow.dayIndex,
       );
-      if (ttInputs['__VIEWSTATE'] && otherWeekdays.length > 0) {
-        for (const w of otherWeekdays) {
-          const ttForm = new URLSearchParams();
-          ttForm.set('__EVENTTARGET', '');
-          ttForm.set('__EVENTARGUMENT', '');
-          ttForm.set('__LASTFOCUS', '');
-          if (ttInputs['Scriptmanager1'] !== undefined) {
-            ttForm.set('Scriptmanager1', ttInputs['Scriptmanager1']);
-          }
-          ttForm.set('__VIEWSTATE', ttInputs['__VIEWSTATE'] || '');
-          ttForm.set('__VIEWSTATEGENERATOR', ttInputs['__VIEWSTATEGENERATOR'] || '');
-          ttForm.set('__EVENTVALIDATION', ttInputs['__EVENTVALIDATION'] || '');
-          ttForm.set('ctl00$ContentPlaceHolder1$txtTimeTableDate', formatDateMomentLl(w.isoDate));
-          ttForm.set('ctl00$ContentPlaceHolder1$btnView', 'View');
 
+      const buildTtForm = (inputs: Record<string, string>, isoDate: string) => {
+        const ttForm = new URLSearchParams();
+        ttForm.set('__EVENTTARGET', '');
+        ttForm.set('__EVENTARGUMENT', '');
+        ttForm.set('__LASTFOCUS', '');
+        if (inputs['Scriptmanager1'] !== undefined) {
+          ttForm.set('Scriptmanager1', inputs['Scriptmanager1']);
+        }
+        ttForm.set('__VIEWSTATE', inputs['__VIEWSTATE'] || '');
+        ttForm.set('__VIEWSTATEGENERATOR', inputs['__VIEWSTATEGENERATOR'] || '');
+        ttForm.set('__EVENTVALIDATION', inputs['__EVENTVALIDATION'] || '');
+        ttForm.set('ctl00$ContentPlaceHolder1$txtTimeTableDate', formatDateMomentLl(isoDate));
+        ttForm.set('ctl00$ContentPlaceHolder1$btnView', 'View');
+        return ttForm;
+      };
+
+      if (ttInputs['__VIEWSTATE'] && otherWeekdays.length > 0) {
+        const retryWeekdays: typeof otherWeekdays = [];
+
+        await mapWithConcurrency(otherWeekdays, 4, async (w) => {
           const dayRes = await fetchWithJar(jar, `${BASE}/TimeTable.aspx`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded',
               Referer: `${BASE}/TimeTable.aspx`,
             },
-            body: ttForm.toString(),
+            body: buildTtForm(ttInputs, w.isoDate).toString(),
+          }).catch(() => null);
+
+          if (!dayRes || isErpAuthRedirect(dayRes)) {
+            retryWeekdays.push(w);
+            return;
+          }
+
+          const parsed = parseDailyTimeTableVerified(
+            dayRes.text,
+            w.dayIndex,
+            dayNames[w.dayIndex] ?? 'Monday',
+            w.isoDate,
+          );
+          if (parsed.mismatch) {
+            retryWeekdays.push(w);
+            return;
+          }
+          absorbHtmlFaculty(dayRes.text);
+          const lbl = formatDateMomentLl(w.isoDate);
+          allWeekDailySlots.push(...parsed.slots.map((s) => ({ ...s, dateLabel: lbl })));
+        });
+
+        for (const w of retryWeekdays) {
+          const dayRes = await fetchWithJar(jar, `${BASE}/TimeTable.aspx`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Referer: `${BASE}/TimeTable.aspx`,
+            },
+            body: buildTtForm(ttInputs, w.isoDate).toString(),
           }).catch(() => null);
 
           if (!dayRes || isErpAuthRedirect(dayRes)) break;
@@ -277,12 +335,14 @@ export async function POST(req: Request) {
           if (nextInputs['__VIEWSTATE']) {
             ttInputs = nextInputs;
           }
-          const parsedDay = parseDailyTimeTable(
+          absorbHtmlFaculty(dayRes.text);
+          const parsed = parseDailyTimeTable(
             dayRes.text,
             w.dayIndex,
             dayNames[w.dayIndex] ?? 'Monday',
           );
-          allWeekDailySlots.push(...parsedDay);
+          const lbl = formatDateMomentLl(w.isoDate);
+          allWeekDailySlots.push(...parsed.map((s) => ({ ...s, dateLabel: lbl })));
         }
       }
     }
@@ -333,12 +393,16 @@ export async function POST(req: Request) {
     const allNotes: EContentItem[] = [...dash.recentContent, ...econtentNotes];
     const allAssignments: AssignmentItem[] = [];
     const allSyllabi: SyllabusItem[] = [];
-    for (const det of subjectDetailResults) {
-      if (!det) continue;
+    subjectDetailResults.forEach((det, idx) => {
+      if (!det) return;
       allNotes.push(...det.notes);
       allAssignments.push(...det.assignments);
       allSyllabi.push(...det.syllabi);
-    }
+      const targetSub = detailTargets[idx];
+      if (targetSub && det.faculty && (!targetSub.faculty || det.faculty.length > targetSub.faculty.length)) {
+        targetSub.faculty = det.faculty;
+      }
+    });
 
     // Deduplicate notes by subject+title
     const seenNotes = new Set<string>();
@@ -351,8 +415,9 @@ export async function POST(req: Request) {
     academic.assignments = allAssignments;
     academic.syllabi = allSyllabi;
 
-    // Enrich exam & routine full names, rooms, and full faculty from AcademicHub + TimeTable.aspx
+    // Enrich exam & routine full names, rooms, and multi-source full faculty names
     const nameByShort = new Map(academic.subjects.map((s) => [s.shortCode.toUpperCase(), s.fullName]));
+    const courseCodeByShort = new Map(academic.subjects.map((s) => [s.shortCode.toUpperCase(), s.courseCode]));
     const exams = examsRaw.map((ex) => ({
       ...ex,
       subjectName: nameByShort.get(ex.subjectShort.toUpperCase()) || ex.subjectName,
@@ -362,15 +427,39 @@ export async function POST(req: Request) {
     const roomByDaySub = new Map<string, string>();
     const roomBySubKind = new Map<string, string>();
     const roomBySub = new Map<string, string>();
-    const facultyBySub = new Map<string, string>();
+    const facultyBySubject: Record<string, string> = {};
+
+    const recordFullFaculty = (rawKey: string | undefined, rawFac: string | undefined) => {
+      if (!rawKey || !rawFac) return;
+      const cleanFac = rawFac.replace(/\s+/g, ' ').trim();
+      if (!isFullFacultyName(cleanFac)) return;
+      const formatted = formatFacultyDisplayName(cleanFac);
+      const key = rawKey.trim().replace(/\s+/g, ' ').toUpperCase();
+      if (!key) return;
+      const prev = facultyBySubject[key];
+      if (!prev || formatted.length > prev.length) {
+        facultyBySubject[key] = formatted;
+      }
+    };
+
+    for (const [k, v] of Object.entries(extraHtmlFaculty)) {
+      recordFullFaculty(k, v);
+    }
+
+    for (const sub of academic.subjects) {
+      if (!sub.faculty) continue;
+      recordFullFaculty(sub.shortCode, sub.faculty);
+      recordFullFaculty(sub.courseCode, sub.faculty);
+      recordFullFaculty(sub.fullName, sub.faculty);
+    }
 
     for (const d of allWeekDailySlots) {
       const code = d.subjectShort.trim().toUpperCase();
       if (!code) continue;
       const kind = normalizeLectureKind(d.lectureType);
-      if (d.faculty && (!facultyBySub.has(code) || d.faculty.length > (facultyBySub.get(code)?.length ?? 0))) {
-        facultyBySub.set(code, d.faculty);
-      }
+      recordFullFaculty(code, d.faculty);
+      recordFullFaculty(courseCodeByShort.get(code), d.faculty);
+      recordFullFaculty(nameByShort.get(code) || d.subjectName, d.faculty);
       if (d.room) {
         roomByDaySubStart.set(`${d.dayIndex}|${code}|${d.startMins}`, d.room);
         if (!roomByDaySub.has(`${d.dayIndex}|${code}`)) roomByDaySub.set(`${d.dayIndex}|${code}`, d.room);
@@ -379,32 +468,115 @@ export async function POST(req: Request) {
       }
     }
 
-    const enrichedWeekly = weeklyRoutine.map((slot) => {
+    for (const w of weeklyRoutine) {
+      const code = w.subjectShort.trim().toUpperCase();
+      recordFullFaculty(code, w.faculty);
+      recordFullFaculty(courseCodeByShort.get(code), w.faculty);
+      recordFullFaculty(nameByShort.get(code) || w.subjectName, w.faculty);
+    }
+
+    for (const l of [...attParsed.todayLectures, ...attParsed.yesterdayLectures]) {
+      const code = l.subjectShort.trim().toUpperCase();
+      recordFullFaculty(code, l.facultyInitials);
+      recordFullFaculty(courseCodeByShort.get(code), l.facultyInitials);
+      recordFullFaculty(nameByShort.get(code), l.facultyInitials);
+    }
+
+    const pickFacultyForCode = (code: string, current: string, fullSubjectName?: string): string => {
+      const cCode = courseCodeByShort.get(code) || '';
+      const fName = (fullSubjectName || nameByShort.get(code) || '').toUpperCase();
+      const fromMap =
+        (cCode ? facultyBySubject[cCode.toUpperCase()] : undefined) ||
+        facultyBySubject[code] ||
+        (fName ? facultyBySubject[fName] : undefined);
+      if (fromMap) return fromMap;
+      if (isFullFacultyName(current)) return formatFacultyDisplayName(current);
+      return current;
+    };
+
+    const weeklyByDay = new Map<number, RoutineSlot[]>();
+    for (const slot of weeklyRoutine) {
+      const arr = weeklyByDay.get(slot.dayIndex) ?? [];
+      arr.push(slot);
+      weeklyByDay.set(slot.dayIndex, arr);
+    }
+
+    const dailyByDay = new Map<number, RoutineSlot[]>();
+    for (const slot of allWeekDailySlots) {
+      const arr = dailyByDay.get(slot.dayIndex) ?? [];
+      arr.push(slot);
+      dailyByDay.set(slot.dayIndex, arr);
+    }
+
+    const enrichedWeekly: RoutineSlot[] = [];
+    for (const dayIdx of [1, 2, 3, 4, 5, 6, 0]) {
+      const wList = weeklyByDay.get(dayIdx) ?? [];
+      const dList = dailyByDay.get(dayIdx) ?? [];
+
+      if (wList.length > 0) {
+        const mergedDay: RoutineSlot[] = wList.map((slot) => {
+          const code = slot.subjectShort.trim().toUpperCase();
+          const kind = normalizeLectureKind(slot.lectureType);
+          const matchedRoom =
+            slot.room ||
+            roomByDaySubStart.get(`${slot.dayIndex}|${code}|${slot.startMins}`) ||
+            roomByDaySub.get(`${slot.dayIndex}|${code}`) ||
+            roomBySubKind.get(`${code}|${kind}`) ||
+            roomBySub.get(code) ||
+            '';
+          const resolvedFullName = nameByShort.get(code) || slot.subjectName;
+          return {
+            ...slot,
+            subjectName: resolvedFullName,
+            room: matchedRoom,
+            faculty: pickFacultyForCode(code, slot.faculty, resolvedFullName),
+          };
+        });
+
+        for (const ds of dList) {
+          const dCode = ds.subjectShort.trim().toUpperCase();
+          const exists = mergedDay.some(
+            (m) =>
+              m.subjectShort.trim().toUpperCase() === dCode &&
+              Math.abs(m.startMins - ds.startMins) <= 15,
+          );
+          if (!exists) {
+            const resolvedFullName = nameByShort.get(dCode) || ds.subjectName;
+            mergedDay.push({
+              ...ds,
+              subjectName: resolvedFullName,
+              faculty: pickFacultyForCode(dCode, ds.faculty, resolvedFullName),
+            });
+          }
+        }
+
+        mergedDay.sort((a, b) => a.startMins - b.startMins);
+        enrichedWeekly.push(...mergedDay);
+      } else if (dList.length > 0) {
+        const daySlots = dList
+          .map((ds) => {
+            const code = ds.subjectShort.trim().toUpperCase();
+            const resolvedFullName = nameByShort.get(code) || ds.subjectName;
+            return {
+              ...ds,
+              subjectName: resolvedFullName,
+              faculty: pickFacultyForCode(code, ds.faculty, resolvedFullName),
+            };
+          })
+          .sort((a, b) => a.startMins - b.startMins);
+        enrichedWeekly.push(...daySlots);
+      }
+    }
+
+    const enrichedDaily = dailyRoutine.map((slot) => {
       const code = slot.subjectShort.trim().toUpperCase();
-      const kind = normalizeLectureKind(slot.lectureType);
-      const matchedRoom =
-        slot.room ||
-        roomByDaySubStart.get(`${slot.dayIndex}|${code}|${slot.startMins}`) ||
-        roomByDaySub.get(`${slot.dayIndex}|${code}`) ||
-        roomBySubKind.get(`${code}|${kind}`) ||
-        roomBySub.get(code) ||
-        '';
-      const candFac = facultyBySub.get(code);
-      const enrichedFaculty =
-        candFac && (!slot.faculty || candFac.length > slot.faculty.length)
-          ? candFac
-          : slot.faculty;
+      const resolvedFullName = nameByShort.get(code) || slot.subjectName;
       return {
         ...slot,
-        subjectName: nameByShort.get(code) || slot.subjectName,
-        room: matchedRoom,
-        faculty: enrichedFaculty,
+        subjectName: resolvedFullName,
+        faculty: pickFacultyForCode(code, slot.faculty, resolvedFullName),
       };
     });
-    const enrichedDaily = dailyRoutine.map((slot) => ({
-      ...slot,
-      subjectName: nameByShort.get(slot.subjectShort.toUpperCase()) || slot.subjectName,
-    }));
 
     const dateLogs: Record<string, LectureLogEntry[]> = {};
     if (attParsed.todayLectures.length) dateLogs[attParsed.todayIso] = attParsed.todayLectures;
@@ -415,7 +587,7 @@ export async function POST(req: Request) {
     const cgpaParsed = validSpiRes ? parseSpiCpi(validSpiRes.text) : 'N/A';
     const moduleStatus: SyncModuleStatus = {
       chartData: Boolean(validChartRes),
-      weeklyRoutine: syncMode === 'full' && Boolean(validWeekTtRes),
+      weeklyRoutine: syncMode === 'full' && (Boolean(validWeekTtRes) || enrichedWeekly.length > 0),
       dailyRoutine: Boolean(validDailyTtRes),
       profile: syncMode === 'full' && Boolean(validProfileRes),
       fees: syncMode === 'full' && Boolean(validFeesPendingRes && validFeesPaidRes),
@@ -463,6 +635,7 @@ export async function POST(req: Request) {
       notices: validNoticesRes ? parseNotices(validNoticesRes.text) : [],
       holidays: validHolidaysRes ? parseHolidays(validHolidaysRes.text) : [],
       academic,
+      facultyBySubject,
     };
 
     const sessionToken = explicitLogin ? sealCredentials(creds) : undefined;

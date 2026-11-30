@@ -424,7 +424,13 @@ export function TodayView({
                               </span>
                               {slot.faculty && (
                                 <span>
-                                  {resolveFacultyName(slot.subjectShort, slot.faculty, facultyDir)}
+                                  {resolveFacultyName(
+                                    slot.subjectShort,
+                                    slot.faculty,
+                                    facultyDir,
+                                    undefined,
+                                    slot.subjectName,
+                                  )}
                                 </span>
                               )}
                             </div>

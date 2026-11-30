@@ -5,8 +5,34 @@
 export function toTitleCase(raw: string): string {
   const trimmed = raw.trim().replace(/\s+/g, ' ');
   if (!trimmed) return '';
-  const minor = new Set(['of', 'in', 'and', 'with', 'for', 'to', 'the', 'at', 'by']);
-  const acronyms = new Set(['mca', 'bca', 'btech', 'mtech', 'mba', 'bba', 'cse', 'aiml', 'ds', 'ai', 'ml', 'it', 'ece', 'set']);
+  const minor = new Set(['a', 'an', 'of', 'in', 'on', 'and', 'with', 'for', 'from', 'to', 'the', 'at', 'by']);
+  const acronyms = new Set([
+    'mca',
+    'bca',
+    'btech',
+    'mtech',
+    'mba',
+    'bba',
+    'cse',
+    'aiml',
+    'ds',
+    'ai',
+    'ml',
+    'it',
+    'ece',
+    'set',
+    'dbms',
+    'sql',
+    'iot',
+    'oop',
+    'oops',
+    'os',
+    'cn',
+    'daa',
+    'ii',
+    'iii',
+    'iv',
+  ]);
   return trimmed
     .toLowerCase()
     .split(/(\s+|-)/)

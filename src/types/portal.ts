@@ -179,6 +179,7 @@ export interface AcademicSubjectHub {
   weeklyDays: string;
   syllabusPct: number;
   detailUrl: string;
+  faculty?: string;
 }
 
 export interface AcademicHubData {
@@ -210,6 +211,7 @@ export interface PortalSnapshot {
   notices: NoticeItem[];
   holidays: HolidayItem[];
   academic: AcademicHubData;
+  facultyBySubject?: Record<string, string>;
 }
 
 export type SubjectSortOrder = 'default' | 'low-high' | 'high-low';

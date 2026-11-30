@@ -1,9 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown, Minus, Plus, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Minus, Plus, RotateCcw, SlidersHorizontal, User } from 'lucide-react';
 import { computeAttendanceStats } from '@/lib/attendance-math';
-import { formatPct } from '@/lib/format';
+import { formatPct, toTitleCase } from '@/lib/format';
 import type { AttendanceStatus, SubjectAttendance } from '@/types/portal';
 
 function statusMeta(status: AttendanceStatus): {
@@ -122,84 +122,98 @@ export function SubjectCard({
         : `On ${goalPct}%`
       : goalPct >= 100
         ? `${Math.max(0, simTotal - simPresent)} missed`
-        : `Attend ${activeStats.mustAttend}`
+        : `Attend next ${activeStats.mustAttend}`
     : activeStats.pct >= goalPct
       ? `Above ${goalPct}%`
       : `Below ${goalPct}%`;
 
+  const displayTitle =
+    subject.fullName.trim().toUpperCase() === subject.shortCode.trim().toUpperCase()
+      ? subject.fullName.trim()
+      : toTitleCase(subject.fullName);
+
   return (
     <article
       id={`subject-card-${subject.shortCode}`}
-      className={`spine-card p-5 flex flex-col justify-between gap-4 ${
+      className={`spine-card h-full flex flex-col justify-between gap-3.5 !rounded-[24px] p-5 ${
         highlighted ? 'ring-2 ring-[var(--brand-spine)]' : ''
       }`}
     >
-      {/* Short Code Pill + Full Subject Name Header + Standing */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1.5 flex-1">
-          <div className="flex items-start gap-2 min-w-0">
-            <span className="shrink-0 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-ink)] mt-0.5">
+      {/* Top Meta Row + Full Subject Name + Large Percentage + Full Faculty */}
+      <div className="space-y-2.5">
+        {/* Row 1: Top Meta Bar */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="shrink-0 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-ink)]">
               {subject.shortCode}
             </span>
-            <h4 className="text-[14px] sm:text-[15px] font-bold text-[var(--text-ink)] leading-snug line-clamp-2 min-w-0">
-              {subject.fullName}
-            </h4>
+            {subject.courseCode && subject.courseCode !== subject.shortCode && (
+              <span className="text-[11px] text-[var(--text-mute)] tnum truncate">
+                {subject.courseCode}
+              </span>
+            )}
           </div>
-          <p
-            className="text-xs text-[var(--text-mute)] truncate"
-            title={subject.faculty || 'Faculty pending'}
-          >
-            {subject.faculty || 'Faculty pending'}
-            {subject.courseCode && subject.courseCode !== subject.shortCode
-              ? ` · ${subject.courseCode}`
-              : ''}
-          </p>
-        </div>
 
-        <div className="shrink-0 text-right space-y-1">
-          <div
-            className="tnum font-display text-lg sm:text-xl font-extrabold leading-none"
-            style={{ color: badge.color }}
-          >
-            {formatPct(activeStats.pct)}%
-          </div>
           <span
-            className="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+            className="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
             style={{ color: badge.color, backgroundColor: badge.bg }}
           >
             {badge.label}
           </span>
         </div>
-      </div>
 
-      {/* Meter + Counts */}
-      <div className="space-y-2">
-        <div className="relative h-2 w-full rounded-full bg-[var(--bg-inset)] overflow-hidden">
+        {/* Row 2: Unclipped Full Subject Name + Large Percentage */}
+        <div className="flex items-start justify-between gap-3">
+          <h4 className="font-display text-[15px] font-bold leading-snug text-[var(--text-ink)] min-w-0">
+            {displayTitle}
+          </h4>
           <div
-            className="absolute top-0 bottom-0 w-0.5 bg-[var(--text-ink)] z-10"
-            style={{ left: `${Math.min(99.5, Math.max(1, goalPct))}%` }}
-          />
-          <div
-            className="bar-fill h-full rounded-full"
-            style={{
-              transform: `scaleX(${Math.max(0.02, Math.min(1, activeStats.pct / 100))})`,
-              backgroundColor: badge.fill,
-            }}
-          />
+            className="font-display text-[20px] font-extrabold leading-none tnum shrink-0 pt-0.5"
+            style={{ color: badge.color }}
+          >
+            {formatPct(activeStats.pct)}%
+          </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="tnum font-semibold text-[var(--text-ink)]">
-            {hasExactCounts
-              ? `${simPresent}/${simTotal} Lectures`
-              : `${formatPct(subject.portalPct)}%`}
-          </span>
-          <span className="text-[var(--text-mute)] font-medium">{adviceText}</span>
+        {/* Row 3: Full Faculty Name */}
+        <div
+          className="flex items-center gap-1.5 text-[12px] text-[var(--text-mute)] min-w-0"
+          title={subject.faculty || 'Faculty pending'}
+        >
+          <User className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{subject.faculty || 'Faculty pending'}</span>
         </div>
       </div>
 
-      {/* What-If Simulator */}
-      <div>
+      {/* Row 4: Progress Meter, Stats & What-if */}
+      <div className="space-y-3">
+        <div className="space-y-2">
+          <div className="relative h-2 w-full rounded-full bg-[var(--bg-inset)] overflow-hidden">
+            <div
+              className="absolute top-0 bottom-0 w-[2px] bg-[var(--text-ink)] z-10"
+              style={{ left: `${Math.min(99.5, Math.max(1, goalPct))}%` }}
+            />
+            <div
+              className="bar-fill h-full rounded-full"
+              style={{
+                transform: `scaleX(${Math.max(0.02, Math.min(1, activeStats.pct / 100))})`,
+                backgroundColor: badge.fill,
+              }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[12px] tnum">
+            <span className="font-semibold text-[var(--text-ink)]">
+              {hasExactCounts
+                ? `${simPresent}/${simTotal} Lectures`
+                : `${formatPct(subject.portalPct)}%`}
+            </span>
+            <span className="text-[var(--text-mute)] font-medium">{adviceText}</span>
+          </div>
+        </div>
+
+        {/* What-If Simulator */}
+        <div>
         <button
           type="button"
           onClick={() => setSimOpen((v) => !v)}
@@ -319,6 +333,7 @@ export function SubjectCard({
               )}
             </div>
           </div>
+        </div>
         </div>
       </div>
     </article>
