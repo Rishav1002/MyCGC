@@ -847,7 +847,6 @@ export function parseSubjectDetailsPage(
   html: string,
   subjectShort: string,
 ): {
-  faculty?: string;
   notes: EContentItem[];
   assignments: AssignmentItem[];
   syllabi: SyllabusItem[];
@@ -856,60 +855,6 @@ export function parseSubjectDetailsPage(
   const notes: EContentItem[] = [];
   const assignments: AssignmentItem[] = [];
   const syllabi: SyllabusItem[] = [];
-
-  let faculty = '';
-  const honorificRe = /\b(?:dr|prof|mr|mrs|ms|miss|er)\.?\s+[a-z][a-z.\s]{2,}/i;
-
-  // 1. Check dedicated faculty portrait container (`getImage.ashx?Id=<FACULTY_ID>`)
-  $('img[src*="getImage.ashx" i]').each((_, img) => {
-    const altOrTitle = sanitizeFacultyName($(img).attr('alt') || $(img).attr('title') || '');
-    if (altOrTitle && isFullFacultyName(altOrTitle)) {
-      faculty = formatFacultyDisplayName(altOrTitle);
-      return false;
-    }
-    const container = $(img).closest('.well, .card, .profile, .faculty, div, td');
-    const cands = container
-      .find('h3, h4, h5, strong, p, span')
-      .map((__, el) => sanitizeFacultyName(clean($(el).text())))
-      .get()
-      .filter(
-        (t) =>
-          Boolean(t) &&
-          t.toUpperCase() !== subjectShort.toUpperCase() &&
-          isFullFacultyName(t) &&
-          !/^[A-Z]{2,8}\s*\(/.test(t) &&
-          t.length <= 60,
-      );
-    const best = cands.find((t) => honorificRe.test(t)) || cands[0];
-    if (best) {
-      faculty = formatFacultyDisplayName(best);
-      return false;
-    }
-  });
-
-  // 2. Check explicit faculty IDs/classes, explicit labels, or honorific spans
-  if (!faculty) {
-    $('[id*="faculty" i], [id*="teacher" i], [id*="instructor" i], [class*="faculty" i], [class*="teacher" i], span, p, h4, h5, td').each((_, el) => {
-      const txt = clean($(el).text());
-      if (!txt || txt.length > 90) return;
-      const hasFacAttr = /faculty|teacher|instructor/i.test(`${$(el).attr('id') || ''} ${$(el).attr('class') || ''}`);
-      const labelMatch = txt.match(/(?:faculty|teacher|instructor|taken\s+by)\s*[:\-]\s*(.+)$/i);
-      if (labelMatch || hasFacAttr) {
-        const cleanCand = sanitizeFacultyName(labelMatch ? labelMatch[1] : txt);
-        if (cleanCand && isFullFacultyName(cleanCand)) {
-          faculty = formatFacultyDisplayName(cleanCand);
-          return false;
-        }
-      }
-      const honMatch = txt.match(honorificRe);
-      if (honMatch) {
-        const cleanHon = sanitizeFacultyName(honMatch[0]);
-        if (cleanHon && isFullFacultyName(cleanHon) && !faculty) {
-          faculty = formatFacultyDisplayName(cleanHon);
-        }
-      }
-    });
-  }
 
   // 1. E-Content / Notes tab (#econtent)
   $('#econtent tr, #econtent .well, #econtent .card').each((_, el) => {
@@ -987,7 +932,7 @@ export function parseSubjectDetailsPage(
     });
   });
 
-  return { ...(faculty ? { faculty } : {}), notes, assignments, syllabi };
+  return { notes, assignments, syllabi };
 }
 
 export function parseNotices(html: string): NoticeItem[] {

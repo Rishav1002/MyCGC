@@ -288,17 +288,25 @@ export interface FacultyDirectory {
   initialsToFull: Map<string, Set<string>>;
 }
 
+export function isSameAsStudentName(candidate?: string | null, studentName?: string | null): boolean {
+  if (!candidate || !studentName) return false;
+  const a = candidate.replace(/\s+/g, ' ').trim().toLowerCase();
+  const b = studentName.replace(/\s+/g, ' ').trim().toLowerCase();
+  return Boolean(a && b && a === b);
+}
+
 /**
- * Builds a unified faculty lookup across persisted facultyBySubject, academic subjects,
- * weeklyRoutine, dailyRoutine, and mentor info, preferring full faculty names over initials.
+ * Builds a unified faculty lookup from verified timetable sources (facultyBySubject,
+ * weeklyRoutine, dailyRoutine), rejecting any string matching the logged-in student's name.
  */
 export function buildFacultyDirectory(snapshot: PortalSnapshot): FacultyDirectory {
   const byShort = new Map<string, string>();
   const initialsToFull = new Map<string, Set<string>>();
+  const studentName = snapshot.identity?.name;
 
   const registerFull = (fullName: string) => {
     const cleanName = normalizeFacultyTitle(fullName);
-    if (!isFullFacultyName(cleanName)) return;
+    if (!isFullFacultyName(cleanName) || isSameAsStudentName(cleanName, studentName)) return;
     for (const init of getInitialVariants(cleanName)) {
       const set = initialsToFull.get(init) ?? new Set<string>();
       set.add(cleanName);
@@ -307,11 +315,11 @@ export function buildFacultyDirectory(snapshot: PortalSnapshot): FacultyDirector
   };
 
   const registerSubjectFaculty = (rawKey: string | undefined, faculty: string | undefined) => {
-    if (!rawKey || !faculty) return;
+    if (!rawKey || !faculty || isSameAsStudentName(faculty, studentName)) return;
     const key = rawKey.trim().replace(/\s+/g, ' ').toUpperCase();
     if (!key) return;
     const chosen = chooseRicherFaculty(byShort.get(key), faculty);
-    if (chosen) {
+    if (chosen && !isSameAsStudentName(chosen, studentName)) {
       byShort.set(key, chosen);
       registerFull(chosen);
     }
@@ -323,21 +331,10 @@ export function buildFacultyDirectory(snapshot: PortalSnapshot): FacultyDirector
     }
   }
 
-  for (const sub of snapshot.academic?.subjects ?? []) {
-    if (!sub.faculty) continue;
-    registerSubjectFaculty(sub.courseCode, sub.faculty);
-    registerSubjectFaculty(sub.shortCode, sub.faculty);
-    registerSubjectFaculty(sub.fullName, sub.faculty);
-  }
-
   for (const slot of [...snapshot.weeklyRoutine, ...snapshot.dailyRoutine]) {
     if (!slot.faculty) continue;
     registerSubjectFaculty(slot.subjectShort, slot.faculty);
     registerSubjectFaculty(slot.subjectName, slot.faculty);
-  }
-
-  if (snapshot.mentor?.name) {
-    registerFull(snapshot.mentor.name);
   }
 
   return { byShort, initialsToFull };
@@ -490,17 +487,22 @@ export function deriveSubjectsAndTrend(snapshot: PortalSnapshot): {
     const portalPct =
       chart?.pct ?? (total > 0 ? Number(((present / total) * 100).toFixed(2)) : 0);
 
+    const resolvedFac = resolveFacultyName(
+      code,
+      logStat?.faculty || '',
+      facultyDir,
+      acad?.courseCode,
+      acad?.fullName,
+    );
+    const safeFaculty = isSameAsStudentName(resolvedFac, snapshot.identity?.name)
+      ? sanitizeFacultyName(logStat?.faculty || '')
+      : resolvedFac;
+
     subjects.push({
       shortCode: code,
       courseCode: acad?.courseCode || code,
       fullName: acad?.fullName || code,
-      faculty: resolveFacultyName(
-        code,
-        logStat?.faculty || '',
-        facultyDir,
-        acad?.courseCode,
-        acad?.fullName,
-      ),
+      faculty: safeFaculty,
       type: chart?.type || logStat?.type || 'Theory',
       present,
       absent,

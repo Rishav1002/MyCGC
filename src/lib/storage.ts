@@ -1,5 +1,5 @@
 import { get, set, del } from 'idb-keyval';
-import { sanitizeFacultyName } from '@/lib/attendance-math';
+import { isSameAsStudentName, sanitizeFacultyName } from '@/lib/attendance-math';
 import type { LectureLogEntry, PortalSnapshot, UserSettings } from '@/types/portal';
 
 const SNAPSHOT_KEY = 'cgc_pulse_snapshot_v2';
@@ -8,7 +8,8 @@ const SETTINGS_KEY = 'cgc_pulse_settings_v1';
 const LAST_STUDENT_KEY = 'cgc_mate_student_hint_v1';
 const SEALED_SESSION_KEY = 'cgc_mate_sealed_session_v1';
 const LAST_FULL_SYNC_KEY = 'cgc_mate_last_full_sync_v1';
-const FACULTY_MAP_KEY = 'cgc_mate_faculty_map_v1';
+const LEGACY_FACULTY_MAP_KEY = 'cgc_mate_faculty_map_v1';
+const FACULTY_MAP_KEY = 'cgc_mate_faculty_map_v2';
 const LEGACY_CREDS_KEY = 'cgc_pulse_creds_v1';
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -20,11 +21,12 @@ export const DEFAULT_SETTINGS: UserSettings = {
   semesterStart: '2026-07-27',
 };
 
-/** Purges any legacy plaintext credential entry stored in localStorage. */
+/** Purges any legacy plaintext credential entry and polluted v1 faculty cache in localStorage. */
 export function purgeLegacyCredentials(): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(LEGACY_CREDS_KEY);
+    localStorage.removeItem(LEGACY_FACULTY_MAP_KEY);
   } catch {
     // Ignore storage access errors
   }
@@ -33,6 +35,7 @@ export function purgeLegacyCredentials(): void {
 export function mergeFacultyMaps(
   existing?: Record<string, string> | null,
   incoming?: Record<string, string> | null,
+  studentName?: string | null,
 ): Record<string, string> {
   const merged: Record<string, string> = {};
   const absorb = (source?: Record<string, string> | null) => {
@@ -40,7 +43,7 @@ export function mergeFacultyMaps(
     for (const [k, v] of Object.entries(source)) {
       const key = k.trim();
       const val = sanitizeFacultyName(v);
-      if (!key || !val) continue;
+      if (!key || !val || isSameAsStudentName(val, studentName)) continue;
       const prev = merged[key];
       if (!prev || val.length > prev.length) {
         merged[key] = val;
@@ -73,31 +76,45 @@ export function saveCachedFacultyMap(map: Record<string, string>): void {
   }
 }
 
+function cleanSnapshotFaculty(snapshot: PortalSnapshot): PortalSnapshot {
+  const studentName = snapshot.identity?.name;
+  const cleanFac = (raw?: string | null): string => {
+    const s = sanitizeFacultyName(raw);
+    return s && !isSameAsStudentName(s, studentName) ? s : '';
+  };
+
+  const persistedFaculty = loadCachedFacultyMap();
+  const cleanedFaculty = mergeFacultyMaps(persistedFaculty, snapshot.facultyBySubject, studentName);
+
+  return {
+    ...snapshot,
+    weeklyRoutine: snapshot.weeklyRoutine.map((s) => ({
+      ...s,
+      faculty: cleanFac(s.faculty),
+    })),
+    dailyRoutine: snapshot.dailyRoutine.map((s) => ({
+      ...s,
+      faculty: cleanFac(s.faculty),
+    })),
+    academic: {
+      ...snapshot.academic,
+      subjects: snapshot.academic.subjects.map((sub) => {
+        const cleaned = cleanFac(sub.faculty);
+        return cleaned ? { ...sub, faculty: cleaned } : { ...sub, faculty: undefined };
+      }),
+    },
+    ...(Object.keys(cleanedFaculty).length > 0
+      ? { facultyBySubject: cleanedFaculty }
+      : { facultyBySubject: undefined }),
+  };
+}
+
 export async function loadCachedSnapshot(): Promise<PortalSnapshot | null> {
   purgeLegacyCredentials();
   try {
     const snap = await get<PortalSnapshot>(SNAPSHOT_KEY);
     if (!snap) return null;
-    const persistedFaculty = loadCachedFacultyMap();
-    const cleanedFaculty = mergeFacultyMaps(persistedFaculty, snap.facultyBySubject);
-    return {
-      ...snap,
-      weeklyRoutine: snap.weeklyRoutine.map((s) => ({
-        ...s,
-        faculty: sanitizeFacultyName(s.faculty),
-      })),
-      dailyRoutine: snap.dailyRoutine.map((s) => ({
-        ...s,
-        faculty: sanitizeFacultyName(s.faculty),
-      })),
-      academic: {
-        ...snap.academic,
-        subjects: snap.academic.subjects.map((sub) =>
-          sub.faculty ? { ...sub, faculty: sanitizeFacultyName(sub.faculty) || undefined } : sub,
-        ),
-      },
-      ...(Object.keys(cleanedFaculty).length > 0 ? { facultyBySubject: cleanedFaculty } : {}),
-    };
+    return cleanSnapshotFaculty(snap);
   } catch {
     return null;
   }
@@ -105,14 +122,11 @@ export async function loadCachedSnapshot(): Promise<PortalSnapshot | null> {
 
 export async function saveCachedSnapshot(snapshot: PortalSnapshot): Promise<void> {
   try {
-    const mergedFaculty = mergeFacultyMaps(loadCachedFacultyMap(), snapshot.facultyBySubject);
-    if (Object.keys(mergedFaculty).length > 0) {
-      saveCachedFacultyMap(mergedFaculty);
+    const cleaned = cleanSnapshotFaculty(snapshot);
+    if (cleaned.facultyBySubject && Object.keys(cleaned.facultyBySubject).length > 0) {
+      saveCachedFacultyMap(cleaned.facultyBySubject);
     }
-    await set(SNAPSHOT_KEY, {
-      ...snapshot,
-      ...(Object.keys(mergedFaculty).length > 0 ? { facultyBySubject: mergedFaculty } : {}),
-    });
+    await set(SNAPSHOT_KEY, cleaned);
   } catch {
     // Ignore storage quota errors gracefully
   }

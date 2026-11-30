@@ -260,7 +260,11 @@ function mergeSnapshotWithPrevious(
     fresh.dailyRoutine,
     preserveWeekly,
   );
-  const facultyBySubject = mergeFacultyMaps(prev.facultyBySubject, fresh.facultyBySubject);
+  const facultyBySubject = mergeFacultyMaps(
+    prev.facultyBySubject,
+    fresh.facultyBySubject,
+    fresh.identity.name || prev.identity.name,
+  );
 
   return {
     ...fresh,
@@ -800,6 +804,7 @@ export function PortalShell() {
         facultyBySubject: mergeFacultyMaps(
           loadCachedFacultyMap(),
           savedSnapshot.facultyBySubject,
+          savedSnapshot.identity.name,
         ),
         dateLogs: { ...savedSnapshot.dateLogs, ...cachedLogs },
       };

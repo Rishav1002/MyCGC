@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Bricolage_Grotesque, Instrument_Sans } from 'next/font/google';
+import { Bricolage_Grotesque, Instrument_Sans, Syne } from 'next/font/google';
 import './globals.css';
 
 const bricolage = Bricolage_Grotesque({
@@ -14,6 +14,13 @@ const instrument = Instrument_Sans({
   weight: ['400', '500', '600', '700'],
   display: 'swap',
   variable: '--font-instrument',
+});
+
+const syne = Syne({
+  subsets: ['latin'],
+  weight: ['800'],
+  display: 'swap',
+  variable: '--font-syne',
 });
 
 export const metadata: Metadata = {
@@ -49,7 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`scroll-smooth ${bricolage.variable} ${instrument.variable}`}
+      className={`scroll-smooth ${bricolage.variable} ${instrument.variable} ${syne.variable}`}
       suppressHydrationWarning
     >
       <head>

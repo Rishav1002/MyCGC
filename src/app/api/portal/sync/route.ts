@@ -394,15 +394,11 @@ export async function POST(req: Request) {
     const allNotes: EContentItem[] = [...dash.recentContent, ...econtentNotes];
     const allAssignments: AssignmentItem[] = [];
     const allSyllabi: SyllabusItem[] = [];
-    subjectDetailResults.forEach((det, idx) => {
+    subjectDetailResults.forEach((det) => {
       if (!det) return;
       allNotes.push(...det.notes);
       allAssignments.push(...det.assignments);
       allSyllabi.push(...det.syllabi);
-      const targetSub = detailTargets[idx];
-      if (targetSub && det.faculty && (!targetSub.faculty || det.faculty.length > targetSub.faculty.length)) {
-        targetSub.faculty = det.faculty;
-      }
     });
 
     // Deduplicate notes by subject+title
@@ -431,6 +427,10 @@ export async function POST(req: Request) {
     const facultyBySubject: Record<string, string> = {};
     const facultyPriority = new Map<string, number>();
 
+    const studentNameNorm = (profileParsed.fullName || dash.userName || '').trim().toLowerCase();
+    const isStudentSelf = (candidate: string): boolean =>
+      Boolean(studentNameNorm && candidate.trim().toLowerCase() === studentNameNorm);
+
     const recordFullFaculty = (
       rawKey: string | undefined,
       rawFac: string | undefined,
@@ -438,7 +438,7 @@ export async function POST(req: Request) {
     ) => {
       if (!rawKey || !rawFac) return;
       const cleanFac = sanitizeFacultyName(rawFac);
-      if (!cleanFac || !isFullFacultyName(cleanFac)) return;
+      if (!cleanFac || !isFullFacultyName(cleanFac) || isStudentSelf(cleanFac)) return;
       const formatted = formatFacultyDisplayName(cleanFac);
       const key = rawKey.trim().replace(/\s+/g, ' ').toUpperCase();
       if (!key) return;
@@ -458,7 +458,7 @@ export async function POST(req: Request) {
       recordFullFaculty(nameByShort.get(code) || w.subjectName, w.faculty, 1);
     }
 
-    // Priority 2: TimeTable.aspx (td.four across Mon..Sun) + Dashboard.aspx table
+    // Priority 2: TimeTable.aspx (td.four across Mon..Sun)
     for (const d of allWeekDailySlots) {
       const code = d.subjectShort.trim().toUpperCase();
       if (!code) continue;
@@ -473,30 +473,6 @@ export async function POST(req: Request) {
         if (!roomBySub.has(code)) roomBySub.set(code, d.room);
       }
     }
-    for (const [code, fac] of Object.entries(dash.todayFacultyBySubject)) {
-      recordFullFaculty(code, fac, 2);
-      recordFullFaculty(courseCodeByShort.get(code), fac, 2);
-      recordFullFaculty(nameByShort.get(code), fac, 2);
-    }
-
-    // Priority 3: StudentSubjectDetails.aspx?MyPara=... + StudentHome.aspx
-    for (const sub of academic.subjects) {
-      if (!sub.faculty) continue;
-      recordFullFaculty(sub.shortCode, sub.faculty, 3);
-      recordFullFaculty(sub.courseCode, sub.faculty, 3);
-      recordFullFaculty(sub.fullName, sub.faculty, 3);
-    }
-
-    // Priority 4: General HTML faculty legend tables & lecture logs
-    for (const [k, v] of Object.entries(extraHtmlFaculty)) {
-      recordFullFaculty(k, v, 4);
-    }
-    for (const l of [...attParsed.todayLectures, ...attParsed.yesterdayLectures]) {
-      const code = l.subjectShort.trim().toUpperCase();
-      recordFullFaculty(code, l.facultyInitials, 4);
-      recordFullFaculty(courseCodeByShort.get(code), l.facultyInitials, 4);
-      recordFullFaculty(nameByShort.get(code), l.facultyInitials, 4);
-    }
 
     const pickFacultyForCode = (code: string, current: string, fullSubjectName?: string): string => {
       const cCode = courseCodeByShort.get(code) || '';
@@ -505,8 +481,9 @@ export async function POST(req: Request) {
         (cCode ? facultyBySubject[cCode.toUpperCase()] : undefined) ||
         facultyBySubject[code] ||
         (fName ? facultyBySubject[fName] : undefined);
-      if (fromMap) return fromMap;
+      if (fromMap && !isStudentSelf(fromMap)) return fromMap;
       const sanitized = sanitizeFacultyName(current);
+      if (!sanitized || isStudentSelf(sanitized)) return '';
       if (isFullFacultyName(sanitized)) return formatFacultyDisplayName(sanitized);
       return sanitized;
     };

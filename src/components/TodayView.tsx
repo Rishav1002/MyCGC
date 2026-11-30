@@ -3,13 +3,15 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   CheckCircle2,
-  Clock,
+  Coffee,
   GraduationCap,
   MapPin,
   Megaphone,
   PieChart,
+  User,
   X,
 } from 'lucide-react';
 import {
@@ -20,7 +22,13 @@ import {
   sanitizeFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
-import { formatDateDdMmYyyy, formatFeeType, formatPct } from '@/lib/format';
+import { formatDateDdMmYyyy, formatFeeType, formatPct, toTitleCase } from '@/lib/format';
+
+function formatMins24h(mins: number): string {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
 import { CountUp } from '@/components/CountUp';
 import type { NavPage, PortalSnapshot, SubjectAttendance, UserSettings } from '@/types/portal';
 
@@ -232,329 +240,391 @@ export function TodayView({
             </div>
           </section>
 
-          {/* Today's Lectures Schedule */}
-          <section className="spine-card overflow-hidden">
-          <div className="px-5 py-4 border-b border-[var(--border-rule)] flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-ink)]">Today</h2>
-              <p className="text-xs text-[var(--text-mute)] mt-0.5 tnum">
-                {todayHeaderStr} · {todayRoutine.length}{' '}
-                {todayRoutine.length === 1 ? 'lecture' : 'lectures'}
-              </p>
-            </div>
-            <div className="tnum font-display text-lg font-extrabold text-[var(--brand-spine)]">
-              {clockText}
-            </div>
-          </div>
-
-          {todayRoutine.length === 0 ? (
-            <div className="p-8 text-center space-y-2">
-              <CheckCircle2 className="mx-auto h-7 w-7" style={{ color: 'var(--status-safe)' }} />
-              <div className="text-sm font-bold text-[var(--text-ink)]">
-                No lectures today
+          {/* Today's Lectures Schedule — Framed Option 2 Timeline */}
+          <section className="spine-card p-4 sm:p-5 space-y-3">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--border-rule)]">
+              <div>
+                <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-ink)]">Today</h2>
+                <p className="text-xs text-[var(--text-mute)] mt-0.5 tnum">
+                  {todayHeaderStr} · {todayRoutine.length}{' '}
+                  {todayRoutine.length === 1 ? 'lecture' : 'lectures'}
+                </p>
+              </div>
+              <div className="tnum font-display text-lg font-extrabold text-[#F08A38] shrink-0">
+                {clockText}
               </div>
             </div>
-          ) : (
-            <div className="p-3 sm:p-4 space-y-2">
-              {todayRoutine.map((slot, idx) => {
-                const isRunning = live === slot;
-                const isNext = next === slot;
-                const isPast = slot.endMins <= nowMins;
-                const markedStatus = todayMarkBySubject.get(slot.subjectShort.toUpperCase());
 
-                const minsRemaining = isRunning ? Math.max(1, slot.endMins - nowMins) : 0;
-                const progressPct = isRunning
-                  ? Math.max(
-                      4,
-                      Math.min(
-                        100,
-                        ((nowMins - slot.startMins) / Math.max(1, slot.endMins - slot.startMins)) *
-                          100,
-                      ),
-                    )
-                  : 0;
+            {todayRoutine.length === 0 ? (
+              <div className="py-8 text-center space-y-2">
+                <CheckCircle2 className="mx-auto h-7 w-7" style={{ color: 'var(--status-safe)' }} />
+                <div className="text-sm font-bold text-[var(--text-ink)]">
+                  No lectures today
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {todayRoutine.map((slot, idx) => {
+                  const isRunning = live === slot;
+                  const isNext = next === slot;
+                  const isPast = slot.endMins <= nowMins;
+                  const isLast = idx === todayRoutine.length - 1;
+                  const markedStatus = todayMarkBySubject.get(slot.subjectShort.toUpperCase());
 
-                const prevSlot = idx > 0 ? todayRoutine[idx - 1] : null;
-                const gapMins = prevSlot ? slot.startMins - prevSlot.endMins : 0;
-                const hasBreakBefore = Boolean(prevSlot && gapMins >= 15);
-                const isBreakActive = Boolean(
-                  hasBreakBefore &&
-                    !live &&
-                    prevSlot &&
-                    nowMins >= prevSlot.endMins &&
-                    nowMins < slot.startMins,
-                );
-                const breakRemaining = isBreakActive ? Math.max(1, slot.startMins - nowMins) : 0;
-                const breakProgressPct =
-                  isBreakActive && prevSlot
+                  const minsRemaining = isRunning ? Math.max(1, slot.endMins - nowMins) : 0;
+                  const progressPct = isRunning
                     ? Math.max(
                         4,
                         Math.min(
                           100,
-                          ((nowMins - prevSlot.endMins) / Math.max(1, gapMins)) * 100,
+                          ((nowMins - slot.startMins) / Math.max(1, slot.endMins - slot.startMins)) *
+                            100,
                         ),
                       )
                     : 0;
 
-                const timeParts = slot.timeRange.split(/\s*(?:to|-|–)\s*/i);
-                const startText = timeParts[0] || slot.timeRange;
-                const endText = timeParts[1] ? `to ${timeParts[1]}` : '';
+                  const prevSlot = idx > 0 ? todayRoutine[idx - 1] : null;
+                  const gapMins = prevSlot ? slot.startMins - prevSlot.endMins : 0;
+                  const hasBreakBefore = Boolean(prevSlot && gapMins >= 15);
+                  const isBreakActive = Boolean(
+                    hasBreakBefore &&
+                      !live &&
+                      prevSlot &&
+                      nowMins >= prevSlot.endMins &&
+                      nowMins < slot.startMins,
+                  );
+                  const breakRemaining = isBreakActive ? Math.max(1, slot.startMins - nowMins) : 0;
+                  const breakProgressPct =
+                    isBreakActive && prevSlot
+                      ? Math.max(
+                          4,
+                          Math.min(
+                            100,
+                            ((nowMins - prevSlot.endMins) / Math.max(1, gapMins)) * 100,
+                          ),
+                        )
+                      : 0;
 
-                return (
-                  <div key={`${slot.index}-${slot.subjectShort}-${slot.timeRange}`}>
-                    {hasBreakBefore && (
-                      <div className="mb-2">
-                        {/* Contracted Break Pill when not currently in break */}
-                        <div
-                          className="grid"
-                          style={{
-                            gridTemplateRows: isBreakActive ? '0fr' : '1fr',
-                            transition: 'grid-template-rows 360ms cubic-bezier(0.22, 1, 0.36, 1)',
-                          }}
-                        >
-                          <div className="overflow-hidden">
-                            <div
-                              className="px-4 py-1.5 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-mute)] inline-block transition-opacity duration-200"
-                              style={{ opacity: isBreakActive ? 0 : 1 }}
-                            >
-                              Break until {startText}
+                  const timeParts = slot.timeRange.split(/\s*(?:to|-|–)\s*/i);
+                  const startLabel =
+                    slot.startMins > 0
+                      ? formatMins24h(slot.startMins)
+                      : (timeParts[0] || slot.timeRange).trim();
+                  const endLabel =
+                    slot.endMins > 0
+                      ? formatMins24h(slot.endMins)
+                      : (timeParts[1] || '').trim();
+                  const prevEndLabel =
+                    prevSlot && prevSlot.endMins > 0 ? formatMins24h(prevSlot.endMins) : '';
+
+                  const subjectTitle =
+                    slot.subjectName.trim().toUpperCase() === slot.subjectShort.trim().toUpperCase()
+                      ? slot.subjectName
+                      : toTitleCase(slot.subjectName);
+
+                  const resolvedFac = sanitizeFacultyName(
+                    resolveFacultyName(
+                      slot.subjectShort,
+                      slot.faculty,
+                      facultyDir,
+                      undefined,
+                      slot.subjectName,
+                    ),
+                  );
+                  const cleanFaculty = resolvedFac && resolvedFac !== 'Faculty' ? resolvedFac : '';
+                  const roomLabel = slot.room || '—';
+
+                  return (
+                    <div
+                      key={`${slot.index}-${slot.subjectShort}-${slot.timeRange}`}
+                      className="space-y-2.5"
+                    >
+                      {hasBreakBefore && (
+                        <div>
+                          {/* Contracted Break Pill */}
+                          <div
+                            className="grid"
+                            style={{
+                              gridTemplateRows: isBreakActive ? '0fr' : '1fr',
+                              transition: 'grid-template-rows 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                            }}
+                          >
+                            <div className="overflow-hidden">
+                              <div
+                                className="pl-[58px] transition-opacity duration-200"
+                                style={{ opacity: isBreakActive ? 0 : 1 }}
+                              >
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-mute)] tnum">
+                                  <Coffee className="h-3.5 w-3.5 text-[#F08A38] shrink-0" />
+                                  Break until {startLabel}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Expanded Active Break Card Along Timeline Rail */}
+                          <div
+                            className="grid"
+                            style={{
+                              gridTemplateRows: isBreakActive ? '1fr' : '0fr',
+                              transition: 'grid-template-rows 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                            }}
+                          >
+                            <div className="overflow-hidden">
+                              <div
+                                className="flex gap-3 items-stretch transition-opacity duration-200"
+                                style={{ opacity: isBreakActive ? 1 : 0 }}
+                              >
+                                <div className="w-[46px] shrink-0 flex flex-col items-end pt-3 tnum">
+                                  <span className="text-xs font-bold leading-none text-[#F08A38]">
+                                    {prevEndLabel || startLabel}
+                                  </span>
+                                  <span className="text-[10px] text-[var(--text-mute)] mt-1 leading-none">
+                                    {startLabel}
+                                  </span>
+                                  <div
+                                    aria-hidden="true"
+                                    className="w-[2px] flex-1 mt-2 mr-1 rounded-full bg-[#F08A38]"
+                                  />
+                                </div>
+
+                                <div
+                                  className="flex-1 min-w-0 relative rounded-[22px] p-4 overflow-hidden isolation-isolate [transform:translateZ(0)] border border-[#F08A38]/40 space-y-2.5"
+                                  style={{
+                                    background:
+                                      'linear-gradient(145deg, rgba(36, 26, 20, 0.96) 0%, rgba(20, 18, 28, 0.96) 100%)',
+                                    color: '#FFFFFF',
+                                  }}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-white/90">
+                                      <span className="h-2 w-2 rounded-full bg-[#F08A38] animate-pulse shrink-0" />
+                                      Happening now · Break
+                                    </span>
+                                    <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold tnum bg-[#F08A38]/25 text-[#F08A38] border border-[#F08A38]/40">
+                                      {breakRemaining} min left
+                                    </span>
+                                  </div>
+
+                                  <div className="text-xs font-medium text-white/85 tnum">
+                                    Up next: <strong className="text-white">{subjectTitle}</strong>
+                                    {slot.room ? ` · ${slot.room}` : ''} at {startLabel}
+                                  </div>
+
+                                  <div className="h-1.5 w-full rounded-full overflow-hidden bg-white/15">
+                                    <div
+                                      className="bar-fill h-full rounded-full bg-[#F08A38]"
+                                      style={{ transform: `scaleX(${breakProgressPct / 100})` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
                             </div>
                           </div>
                         </div>
+                      )}
 
-                        {/* Expanded "Happening now" Break Card */}
-                        <div
-                          className="grid"
-                          style={{
-                            gridTemplateRows: isBreakActive ? '1fr' : '0fr',
-                            transition: 'grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1)',
-                          }}
-                        >
-                          <div className="overflow-hidden rounded-[22px]">
+                      {/* Framed Timeline Row (Rail + Expandable Live Blue Card / Contracted Subcard) */}
+                      <div className="flex gap-3 items-stretch">
+                        <div className="w-[46px] shrink-0 flex flex-col items-end pt-3 tnum">
+                          <span
+                            className={`text-xs font-bold leading-none ${
+                              isRunning
+                                ? 'text-[#2D46C9] dark:text-[#6F8BFF]'
+                                : 'text-[var(--text-ink)]'
+                            }`}
+                          >
+                            {startLabel}
+                          </span>
+                          {endLabel && (
+                            <span className="text-[10px] text-[var(--text-mute)] mt-1 leading-none">
+                              {endLabel}
+                            </span>
+                          )}
+                          {!isLast && (
                             <div
-                              className="relative p-5 sm:p-6 space-y-4 overflow-hidden rounded-[22px] isolation-isolate [transform:translateZ(0)] border border-[var(--brand-spine)]/35 transition-opacity duration-300"
-                              style={{
-                                background:
-                                  'linear-gradient(145deg, #1E2434 0%, #151A27 100%)',
-                                color: '#FFFFFF',
-                                opacity: isBreakActive ? 1 : 0,
-                              }}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="inline-flex items-center gap-2">
-                                  <span className="text-xs font-semibold tracking-wide text-white/85">
-                                    Happening now
-                                  </span>
-                                  <span className="rounded-full bg-[var(--brand-spine)]/20 border border-[var(--brand-spine)]/40 px-2.5 py-0.5 text-[10px] font-bold text-[var(--brand-spine)]">
-                                    Break
-                                  </span>
-                                </div>
-                                <span className="rounded-full px-3 py-1 text-xs font-bold tnum bg-white/15 text-white">
-                                  {breakRemaining} min left
-                                </span>
-                              </div>
+                              aria-hidden="true"
+                              className={`w-[2px] flex-1 mt-2 mr-1 rounded-full ${
+                                isRunning ? 'bg-[#2D46C9]' : 'bg-[var(--border-rule)]'
+                              }`}
+                            />
+                          )}
+                        </div>
 
-                              <div className="space-y-1.5 relative z-10">
-                                <h3 className="font-display text-lg sm:text-xl font-extrabold leading-snug tracking-tight">
-                                  Break
-                                </h3>
-                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-white/80 tnum">
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <Clock className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
-                                    Up next: {slot.subjectShort} at {startText}
-                                  </span>
-                                  {slot.room && (
-                                    <span className="inline-flex items-center gap-1.5">
-                                      <MapPin className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
-                                      {slot.room}
+                        <div className="flex-1 min-w-0">
+                          {/* Enlarging Live Class Card (#2D46C9 + Syne Watermark) */}
+                          <div
+                            className="grid"
+                            style={{
+                              gridTemplateRows: isRunning ? '1fr' : '0fr',
+                              transition:
+                                'grid-template-rows 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                            }}
+                          >
+                            <div className="overflow-hidden rounded-[22px]">
+                              <div
+                                className="relative rounded-[22px] p-4 overflow-hidden isolation-isolate [transform:translateZ(0)] border border-white/20 transition-opacity duration-200"
+                                style={{
+                                  background:
+                                    'linear-gradient(145deg, #2D46C9 0%, #2439AC 100%)',
+                                  color: '#FFFFFF',
+                                  opacity: isRunning ? 1 : 0,
+                                }}
+                              >
+                                {/* Syne Faded Subject Watermark */}
+                                <span
+                                  aria-hidden="true"
+                                  className="font-watermark pointer-events-none select-none absolute right-3 bottom-4 text-[44px] sm:text-[48px] leading-none text-white/[0.17]"
+                                >
+                                  {slot.subjectShort}
+                                </span>
+
+                                <div className="relative z-10 space-y-2.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-white/95">
+                                      <span className="h-2 w-2 rounded-full bg-white animate-pulse shrink-0" />
+                                      Happening now
+                                    </span>
+                                    <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold tnum bg-white/20 text-white">
+                                      {minsRemaining} min left
+                                    </span>
+                                  </div>
+
+                                  <h3 className="font-display text-base sm:text-lg font-extrabold leading-snug tracking-tight pr-16 text-white">
+                                    {subjectTitle}
+                                  </h3>
+
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-white/90 pr-16">
+                                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                                      <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                      <span>{roomLabel}</span>
+                                    </span>
+                                    {cleanFaculty && (
+                                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                                        <User className="h-3.5 w-3.5 shrink-0" />
+                                        <span className="truncate">{cleanFaculty}</span>
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="h-1.5 w-full rounded-full overflow-hidden bg-white/25">
+                                    <div
+                                      className="bar-fill h-full rounded-full bg-white"
+                                      style={{ transform: `scaleX(${progressPct / 100})` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Contracted Lecture Subcard */}
+                          <div
+                            className="grid"
+                            style={{
+                              gridTemplateRows: isRunning ? '0fr' : '1fr',
+                              transition:
+                                'grid-template-rows 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                            }}
+                          >
+                            <div className="overflow-hidden">
+                              <div
+                                className="spine-inset border border-[var(--border-subtle)] !rounded-[20px] p-3.5 flex items-center justify-between gap-2.5 hover:bg-[var(--bg-inset-hover)] transition-all duration-200"
+                                style={{ opacity: isRunning ? 0 : 1 }}
+                              >
+                                <div className="min-w-0 space-y-1.5 flex-1">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="shrink-0 rounded-full bg-[var(--bg-paper)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-ink)]">
+                                      {slot.subjectShort}
+                                    </span>
+                                    <span className="hidden sm:inline text-xs font-bold text-[var(--text-ink)] truncate">
+                                      {subjectTitle}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-mute)] min-w-0">
+                                    <MapPin className="h-3.5 w-3.5 text-[#F08A38] shrink-0" />
+                                    <span className="shrink-0 font-medium text-[var(--text-secondary)]">
+                                      {roomLabel}
+                                    </span>
+                                    {cleanFaculty && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="truncate">{cleanFaculty}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="shrink-0">
+                                  {markedStatus ? (
+                                    <span
+                                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                                      style={{
+                                        color:
+                                          markedStatus === 'Present'
+                                            ? 'var(--status-safe)'
+                                            : 'var(--status-risk)',
+                                        backgroundColor:
+                                          markedStatus === 'Present'
+                                            ? 'var(--status-safe-bg)'
+                                            : 'var(--status-risk-bg)',
+                                      }}
+                                    >
+                                      {markedStatus === 'Present' ? (
+                                        <Check className="h-3 w-3" />
+                                      ) : (
+                                        <X className="h-3 w-3" />
+                                      )}
+                                      {markedStatus}
+                                    </span>
+                                  ) : isNext ? (
+                                    <span
+                                      className="inline-block rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                                      style={{
+                                        color: 'var(--brand-spine)',
+                                        backgroundColor: 'var(--brand-soft)',
+                                      }}
+                                    >
+                                      Up next
+                                    </span>
+                                  ) : isPast ? (
+                                    <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-mute)]">
+                                      Done
+                                    </span>
+                                  ) : (
+                                    <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-secondary)]">
+                                      Upcoming
                                     </span>
                                   )}
                                 </div>
                               </div>
-
-                              <div className="relative z-10 h-1.5 w-full rounded-full overflow-hidden bg-white/15">
-                                <div
-                                  className="bar-fill h-full rounded-full bg-[var(--brand-spine)]"
-                                  style={{ transform: `scaleX(${breakProgressPct / 100})` }}
-                                />
-                              </div>
                             </div>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Expanded Live Lecture Card (#2D46C9 with smooth clipped corners) */}
-                    <div
-                      className="grid"
-                      style={{
-                        gridTemplateRows: isRunning ? '1fr' : '0fr',
-                        transition: 'grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1)',
-                      }}
-                    >
-                      <div className="overflow-hidden rounded-[22px]">
-                        <div
-                          className="relative p-5 sm:p-6 space-y-4 overflow-hidden rounded-[22px] isolation-isolate [transform:translateZ(0)] border border-white/20 transition-opacity duration-300"
-                          style={{
-                            background: 'linear-gradient(145deg, #2D46C9 0%, #2439AC 100%)',
-                            color: '#FFFFFF',
-                            opacity: isRunning ? 1 : 0,
-                          }}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold tracking-wide opacity-90">
-                              Happening now
-                            </span>
-                            <span className="rounded-full px-3 py-1 text-xs font-bold tnum bg-white/20 text-white">
-                              {minsRemaining} min left
-                            </span>
-                          </div>
-
-                          <div className="space-y-2 relative z-10">
-                            <h3 className="font-display text-lg sm:text-xl font-extrabold leading-snug tracking-tight">
-                              {slot.subjectName}
-                            </h3>
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium opacity-95 tnum">
-                              <span className="inline-flex items-center gap-1.5">
-                                <Clock className="h-3.5 w-3.5" />
-                                {slot.timeRange}
-                              </span>
-                              <span className="inline-flex items-center gap-1.5">
-                                <MapPin className="h-3.5 w-3.5" />
-                                {slot.room || '—'}
-                              </span>
-                              {(() => {
-                                const liveFac = sanitizeFacultyName(
-                                  resolveFacultyName(
-                                    slot.subjectShort,
-                                    slot.faculty,
-                                    facultyDir,
-                                    undefined,
-                                    slot.subjectName,
-                                  ),
-                                );
-                                return liveFac && liveFac !== 'Faculty' ? (
-                                  <span>{liveFac}</span>
-                                ) : null;
-                              })()}
-                            </div>
-                          </div>
-
-                          <div className="relative z-10 h-1.5 w-full rounded-full overflow-hidden bg-white/25">
-                            <div
-                              className="bar-fill h-full rounded-full bg-white"
-                              style={{ transform: `scaleX(${progressPct / 100})` }}
-                            />
-                          </div>
-
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none select-none absolute bottom-3 right-4 font-display text-2xl font-bold tracking-tight leading-none text-white/15"
-                          >
-                            {slot.subjectShort}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Contracted Frosted Inset Row */}
-                    <div
-                      className="grid"
-                      style={{
-                        gridTemplateRows: isRunning ? '0fr' : '1fr',
-                        transition: 'grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1)',
-                      }}
-                    >
-                      <div className="overflow-hidden">
-                        <div
-                          className="spine-inset border border-[var(--border-subtle)] px-4 py-3 grid grid-cols-12 gap-2 sm:gap-3 items-center hover:bg-[var(--bg-inset-hover)] transition-all duration-300"
-                          style={{ opacity: isRunning ? 0 : 1 }}
-                        >
-                          <div className="col-span-4 sm:col-span-3 tnum leading-tight">
-                            <div className="text-xs sm:text-sm font-bold text-[var(--text-ink)]">
-                              {startText}
-                            </div>
-                            {endText && (
-                              <div className="text-[11px] text-[var(--text-mute)]">{endText}</div>
-                            )}
-                          </div>
-
-                          <div className="col-span-4 sm:col-span-4 min-w-0">
-                            <div className="text-sm font-bold text-[var(--text-ink)] truncate">
-                              {slot.subjectShort}
-                            </div>
-                          </div>
-
-                          <div className="hidden sm:block sm:col-span-2 text-xs text-[var(--text-secondary)] truncate">
-                            {slot.room || '—'}
-                          </div>
-
-                          <div className="col-span-4 sm:col-span-3 text-right">
-                            {markedStatus ? (
-                              <span
-                                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-                                style={{
-                                  color:
-                                    markedStatus === 'Present'
-                                      ? 'var(--status-safe)'
-                                      : 'var(--status-risk)',
-                                  backgroundColor:
-                                    markedStatus === 'Present'
-                                      ? 'var(--status-safe-bg)'
-                                      : 'var(--status-risk-bg)',
-                                }}
-                              >
-                                {markedStatus === 'Present' ? (
-                                  <Check className="h-3 w-3" />
-                                ) : (
-                                  <X className="h-3 w-3" />
-                                )}
-                                {markedStatus}
-                              </span>
-                            ) : isNext ? (
-                              <span
-                                className="inline-block rounded-full px-2.5 py-1 text-[11px] font-semibold"
-                                style={{
-                                  color: 'var(--brand-spine)',
-                                  backgroundColor: 'var(--brand-soft)',
-                                }}
-                              >
-                                Up next
-                              </span>
-                            ) : isPast ? (
-                              <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-mute)]">
-                                Done
-                              </span>
-                            ) : (
-                              <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-secondary)]">
-                                Upcoming
-                              </span>
-                            )}
                           </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-3 border-t border-[var(--border-rule)] text-xs">
+              <span className="text-[var(--text-mute)] tnum">
+                {snapshot.todayLectures.length > 0
+                  ? `${snapshot.todayLectures.filter((l) => l.status === 'Present').length}/${snapshot.todayLectures.length} attended today`
+                  : `${todayRoutine.length} ${todayRoutine.length === 1 ? 'lecture' : 'lectures'}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('routine')}
+                className="inline-flex items-center gap-1 font-bold text-[#F08A38] hover:underline"
+              >
+                <span>Schedule</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </div>
-          )}
-
-          <div className="px-5 py-3 border-t border-[var(--border-rule)] flex items-center justify-between text-xs">
-            <span className="text-[var(--text-mute)] tnum">
-              {snapshot.todayLectures.length > 0
-                ? `${snapshot.todayLectures.filter((l) => l.status === 'Present').length}/${snapshot.todayLectures.length} attended today`
-                : `${todayRoutine.length} ${todayRoutine.length === 1 ? 'lecture' : 'lectures'}`}
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('routine')}
-              className="font-semibold text-[var(--brand-spine)] hover:underline"
-            >
-              Schedule
-            </button>
-          </div>
-        </section>
+          </section>
         </div>
 
         {/* Right Side: Up-Coming Exams + Events */}

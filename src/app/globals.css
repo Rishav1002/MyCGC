@@ -165,6 +165,12 @@ h1, h2, h3, .font-display {
   font-variant-numeric: tabular-nums;
 }
 
+.font-watermark {
+  font-family: var(--font-syne), system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
 /* Liquid-Glass Card & Inset Surfaces (26px card, 18px inset)
    Avoid per-card backdrop-filter so iOS 120Hz scrolling stays cool without 10+ live GPU blur passes. */
 .spine-card {
