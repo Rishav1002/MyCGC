@@ -25,11 +25,13 @@ import {
   parseExamDatesheet,
   parseFeesPaid,
   parseFeesPending,
+  parseFinalResultPage,
   parseHolidays,
   parseNotices,
   parseProfile,
   parseResults,
   parseSpiCpi,
+  parseSpiCpiHistory,
   parseSubjectDetailsPage,
   parseWeeklyTimeTable,
 } from '@/lib/erp/parsers';
@@ -45,11 +47,13 @@ import {
 import type {
   AssignmentItem,
   EContentItem,
+  LabManualItem,
   LectureLogEntry,
   PortalSnapshot,
   RoutineSlot,
   SyllabusItem,
   SyncModuleStatus,
+  TeachingSchemeItem,
 } from '@/types/portal';
 
 export const maxDuration = 60;
@@ -191,6 +195,10 @@ export async function POST(req: Request) {
           run: () => fetchWithJar(jar, `${BASE}/ExamHallTicket.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
         },
         {
+          key: 'finalResult',
+          run: () => fetchWithJar(jar, `${BASE}/FinalResult.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
+        },
+        {
           key: 'holidays',
           run: () => fetchWithJar(jar, `${BASE}/Holidays.aspx`, { headers: { Referer: `${BASE}/Dashboard.aspx` } }).catch(() => null),
         },
@@ -224,6 +232,7 @@ export async function POST(req: Request) {
     const feesPendingRes = modMap.get('feesPending') ?? null;
     const resultsRes = modMap.get('results') ?? null;
     const examRes = modMap.get('exam') ?? null;
+    const finalResultRes = modMap.get('finalResult') ?? null;
     const holidaysRes = modMap.get('holidays') ?? null;
     const academicRes = modMap.get('academic') ?? null;
     const econtentRes = modMap.get('econtent') ?? null;
@@ -238,6 +247,7 @@ export async function POST(req: Request) {
     const validFeesPendingRes = okHtmlRes(feesPendingRes);
     const validResultsRes = okHtmlRes(resultsRes);
     const validExamRes = okHtmlRes(examRes);
+    const validFinalResultRes = okHtmlRes(finalResultRes);
     const validNoticesRes = okHtmlRes(noticesRes);
     const validHolidaysRes = okHtmlRes(holidaysRes);
     const validAcademicRes = okHtmlRes(academicRes);
@@ -444,11 +454,15 @@ export async function POST(req: Request) {
     const allNotes: EContentItem[] = [...dash.recentContent, ...econtentNotes];
     const allAssignments: AssignmentItem[] = [];
     const allSyllabi: SyllabusItem[] = [];
+    const allLabManuals: LabManualItem[] = [];
+    const allTeachingSchemes: TeachingSchemeItem[] = [];
     subjectDetailResults.forEach((det) => {
       if (!det) return;
       allNotes.push(...det.notes);
       allAssignments.push(...det.assignments);
       allSyllabi.push(...det.syllabi);
+      allLabManuals.push(...det.labManuals);
+      allTeachingSchemes.push(...det.teachingSchemes);
     });
 
     // Deduplicate notes by subject+title
@@ -461,6 +475,8 @@ export async function POST(req: Request) {
     });
     academic.assignments = allAssignments;
     academic.syllabi = allSyllabi;
+    academic.labManuals = allLabManuals;
+    academic.teachingSchemes = allTeachingSchemes;
 
     // Enrich exam & routine full names, rooms, and multi-source full faculty names
     const nameByShort = new Map(academic.subjects.map((s) => [s.shortCode.toUpperCase(), s.fullName]));
@@ -629,6 +645,8 @@ export async function POST(req: Request) {
     }
 
     const cgpaParsed = validSpiRes ? parseSpiCpi(validSpiRes.text) : 'N/A';
+    const spiCpiHistory = validSpiRes ? parseSpiCpiHistory(validSpiRes.text) : [];
+    const finalResults = validFinalResultRes ? parseFinalResultPage(validFinalResultRes.text) : [];
     const moduleStatus: SyncModuleStatus = {
       chartData: Boolean(validChartRes),
       weeklyRoutine: syncMode === 'full' && (Boolean(validWeekTtRes) || enrichedWeekly.length > 0),
@@ -643,6 +661,7 @@ export async function POST(req: Request) {
       subjectDetails:
         syncMode === 'full' &&
         (detailTargets.length === 0 || settledDetailsCount === detailTargets.length),
+      finalResults: syncMode === 'full' && Boolean(validFinalResultRes),
     };
 
     const snapshot: PortalSnapshot = {
@@ -680,6 +699,8 @@ export async function POST(req: Request) {
       holidays: validHolidaysRes ? parseHolidays(validHolidaysRes.text) : [],
       academic,
       facultyBySubject,
+      spiCpiHistory,
+      finalResults,
     };
 
     const sessionToken = explicitLogin ? sealCredentials(creds) : undefined;

@@ -11,13 +11,18 @@ import type {
   ExamResultGroup,
   ExamSubjectScore,
   FeeItem,
+  FinalProvisionalResult,
+  FinalResultSubject,
   HolidayItem,
+  LabManualItem,
   LectureLogEntry,
   MentorInfo,
   NoticeItem,
   ProfileDetails,
   RoutineSlot,
+  SpiCpiEntry,
   SyllabusItem,
+  TeachingSchemeItem,
 } from '@/types/portal';
 import {
   formatFacultyDisplayName,
@@ -138,7 +143,76 @@ export function parseDashboard(html: string) {
   };
 }
 
+function safePortalHref(rawHref: string | undefined, base: string): string | undefined {
+  const href = (rawHref || '').trim();
+  if (!href || href === '#' || /^javascript:/i.test(href) || /^data:/i.test(href)) return undefined;
+  try {
+    const parsed = new URL(href, base);
+    if (parsed.protocol !== 'https:') return undefined;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'cgc.ac.in' && !host.endsWith('.cgc.ac.in')) return undefined;
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseSpiCpiHistory(jsonText: string): SpiCpiEntry[] {
+  try {
+    const outer = JSON.parse(jsonText) as { d?: string | Array<Record<string, unknown>> };
+    const rows =
+      typeof outer.d === 'string'
+        ? (JSON.parse(outer.d || '[]') as Array<Record<string, unknown>>)
+        : Array.isArray(outer.d)
+          ? outer.d
+          : [];
+    if (!Array.isArray(rows) || !rows.length) return [];
+
+    const out: SpiCpiEntry[] = [];
+    rows.forEach((row, idx) => {
+      const rawSem =
+        row.Semester ??
+        row.Sem ??
+        row.SemesterName ??
+        row.SemesterID ??
+        row.SemName ??
+        row.TERM ??
+        `Sem ${idx + 1}`;
+      const semNumMatch = String(rawSem).match(/(\d+)/);
+      const semester = semNumMatch ? `Sem ${semNumMatch[1]}` : clean(String(rawSem)) || `Sem ${idx + 1}`;
+
+      const spiRaw = row.SPI ?? row.SGPA ?? row.spi ?? row.sgpa;
+      const cpiRaw = row.CPI ?? row.CGPA ?? row.cpi ?? row.cgpa;
+      const spi = Number(spiRaw);
+      const cpi = Number(cpiRaw);
+      if (!Number.isFinite(spi) && !Number.isFinite(cpi)) return;
+      if ((spi <= 0 || Number.isNaN(spi)) && (cpi <= 0 || Number.isNaN(cpi))) return;
+
+      const statusRaw = row.ResultStatus ?? row.Status ?? row.Result ?? '';
+      out.push({
+        semester,
+        spi: Number.isFinite(spi) && spi > 0 ? Number(spi.toFixed(2)) : Number(cpi.toFixed(2)),
+        cpi: Number.isFinite(cpi) && cpi > 0 ? Number(cpi.toFixed(2)) : Number(spi.toFixed(2)),
+        ...(statusRaw ? { status: clean(String(statusRaw)) } : {}),
+      });
+    });
+
+    return out.sort((a, b) => {
+      const na = Number(a.semester.match(/\d+/)?.[0] || 0);
+      const nb = Number(b.semester.match(/\d+/)?.[0] || 0);
+      return na - nb;
+    });
+  } catch {
+    return [];
+  }
+}
+
 export function parseSpiCpi(jsonText: string): string {
+  const history = parseSpiCpiHistory(jsonText);
+  if (history.length > 0) {
+    const last = history[history.length - 1];
+    return String(last.cpi || last.spi);
+  }
   try {
     const outer = JSON.parse(jsonText) as { d?: string };
     const rows = JSON.parse(outer.d || '[]') as Array<Record<string, unknown>>;
@@ -715,6 +789,103 @@ export function parseResults(html: string): ExamResultGroup[] {
   return groups;
 }
 
+/**
+ * Parses `FinalResult.aspx` (Provisional Final Result / ReportViewer tables).
+ * Gracefully returns an empty array if the university has not published provisional grades yet.
+ */
+export function parseFinalResultPage(html: string): FinalProvisionalResult[] {
+  if (!html) return [];
+  const $ = cheerio.load(html);
+  const results: FinalProvisionalResult[] = [];
+
+  const semHeading =
+    clean(
+      $(
+        '#ctl00_ContentPlaceHolder1_lblSemester, #ctl00_ContentPlaceHolder1_ddlSemester option:selected, .nav-tabs li.active a',
+      )
+        .first()
+        .text(),
+    ) || 'Latest Semester';
+  const examSession = clean(
+    $(
+      '#ctl00_ContentPlaceHolder1_lblExamName, #ctl00_ContentPlaceHolder1_lblSession, #ctl00_ContentPlaceHolder1_lblAcademicYear',
+    )
+      .first()
+      .text(),
+  );
+  const sgpa = clean(
+    $('#ctl00_ContentPlaceHolder1_lblSGPA, #ctl00_ContentPlaceHolder1_lblSPI').first().text(),
+  );
+  const cgpa = clean(
+    $('#ctl00_ContentPlaceHolder1_lblCGPA, #ctl00_ContentPlaceHolder1_lblCPI').first().text(),
+  );
+  const overallStatus = clean(
+    $('#ctl00_ContentPlaceHolder1_lblResultStatus, #ctl00_ContentPlaceHolder1_lblStatus')
+      .first()
+      .text(),
+  );
+
+  const subjects: FinalResultSubject[] = [];
+  const seen = new Set<string>();
+
+  $('table.tble-design tr, table[id*="grd" i] tr, table[id*="gv" i] tr, #ReportViewer1 table tr').each(
+    (_, tr) => {
+      const tds = $(tr).children('td');
+      if (tds.length < 3 || $(tr).find('th').length > 0) return;
+      const texts = tds.map((__, td) => clean($(td).text())).get();
+      const joined = texts.join(' ');
+      if (/subject\s*code|sr\.?\s*no|total\s*credits|copyright/i.test(joined)) return;
+
+      const gradeCandidate = texts.find((t) =>
+        /^(?:O|A\+|A|B\+|B|C\+|C|D|E|F|P|AB|PASS|FAIL|S|U)$/i.test(t),
+      );
+      const codeCandidate = texts.find((t) => /^[A-Z]{2,6}[- ]?\d{2,4}[A-Z]?$/i.test(t));
+      if (!gradeCandidate && !codeCandidate) return;
+
+      const subjectCode = codeCandidate || texts[0] || '';
+      const subjectName =
+        texts.find(
+          (t) =>
+            t.length >= 4 &&
+            t !== subjectCode &&
+            t !== gradeCandidate &&
+            !/^\d+(\.\d+)?$/.test(t) &&
+            !/^(pass|fail|clear|reappear)$/i.test(t),
+        ) || subjectCode;
+      if (!subjectName) return;
+
+      const creditStr = texts.find(
+        (t) => /^\d(\.\d)?$/.test(t) && Number(t) >= 0.5 && Number(t) <= 8,
+      );
+      const statusCell = texts.find((t) => /^(pass|fail|clear|reappear|absent|ab)$/i.test(t));
+      const dedupeKey = `${subjectCode}|${subjectName}`.toLowerCase();
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+
+      subjects.push({
+        subjectCode: subjectCode || 'SUB',
+        subjectName,
+        ...(creditStr ? { credits: Number(creditStr) } : {}),
+        grade: (gradeCandidate || statusCell || '—').toUpperCase(),
+        ...(statusCell ? { status: statusCell } : {}),
+      });
+    },
+  );
+
+  if (subjects.length > 0 || sgpa || cgpa) {
+    results.push({
+      semester: semHeading,
+      ...(examSession ? { examSession } : {}),
+      ...(sgpa ? { sgpa } : {}),
+      ...(cgpa ? { cgpa } : {}),
+      ...(overallStatus ? { status: overallStatus } : {}),
+      subjects,
+    });
+  }
+
+  return results;
+}
+
 export function parseExamDatesheet(html: string): ExamDateItem[] {
   const $ = cheerio.load(html);
   const items: ExamDateItem[] = [];
@@ -803,6 +974,8 @@ export function parseAcademicHome(html: string): AcademicHubData {
     recentContent: [],
     assignments: [],
     syllabi: [],
+    labManuals: [],
+    teachingSchemes: [],
   };
 }
 
@@ -850,11 +1023,15 @@ export function parseSubjectDetailsPage(
   notes: EContentItem[];
   assignments: AssignmentItem[];
   syllabi: SyllabusItem[];
+  labManuals: LabManualItem[];
+  teachingSchemes: TeachingSchemeItem[];
 } {
   const $ = cheerio.load(html);
   const notes: EContentItem[] = [];
   const assignments: AssignmentItem[] = [];
   const syllabi: SyllabusItem[] = [];
+  const labManuals: LabManualItem[] = [];
+  const teachingSchemes: TeachingSchemeItem[] = [];
 
   // 1. E-Content / Notes tab (#econtent)
   $('#econtent tr, #econtent .well, #econtent .card').each((_, el) => {
@@ -932,7 +1109,67 @@ export function parseSubjectDetailsPage(
     });
   });
 
-  return { notes, assignments, syllabi };
+  // 4. Lab Manuals tab (#lab-manual)
+  $('#lab-manual tr, #lab-manual .well, #lab-manual .card, #lab-manual li').each((idx, el) => {
+    const isRow = el.tagName?.toLowerCase() === 'tr';
+    if (isRow && $(el).find('th').length) return;
+    const tds = isRow ? $(el).find('td') : null;
+    const title = isRow
+      ? clean(tds!.eq(1).text() || tds!.eq(0).text())
+      : clean($(el).find('h4, h5, strong, .title, a').first().text());
+    if (!title || /^(?:sr\.?\s*no|no\s+record|no\s+data)/i.test(title)) return;
+
+    const rawText = clean($(el).text());
+    const dateMatch = rawText.match(/\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b/);
+    const extMatch = rawText.match(/\b(PDF|PPTX?|DOCX?|XLSX?|ZIP)\b/i);
+    const link = $(el).find('a[href]').attr('href') || '';
+    const safeUrl = safePortalHref(link, 'https://student.cgc.ac.in/AcademicDash/StudentUI/');
+
+    labManuals.push({
+      id: `${subjectShort}-lab-${idx}`,
+      subjectShort,
+      title,
+      date: dateMatch ? dateMatch[1] : undefined,
+      docType: extMatch ? extMatch[1].toUpperCase() : 'Lab Manual',
+      downloadUrl: safeUrl,
+    });
+  });
+
+  // 5. Teaching Scheme tab (#teaching-scheme)
+  $('#teaching-scheme tr, #teaching-scheme .well, #teaching-scheme li').each((_, el) => {
+    const isRow = el.tagName?.toLowerCase() === 'tr';
+    if (isRow && $(el).find('th').length) return;
+    const tds = isRow ? $(el).find('td') : null;
+    const unitOrTopic = isRow
+      ? clean(tds!.eq(1).text() || tds!.eq(0).text())
+      : clean($(el).find('h4, h5, strong').first().text() || $(el).text());
+    if (!unitOrTopic || /^(?:sr\.?\s*no|no\s+record|no\s+data)/i.test(unitOrTopic)) return;
+
+    const rawText = clean($(el).text());
+    const dates =
+      rawText.match(/\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b/g) ||
+      [];
+    const lecturesCell = isRow
+      ? clean(tds!.eq(2).text()).match(/^\d{1,2}(?:\s*hrs?|\s*lec)?$/i)?.[0]
+      : undefined;
+    const statusText = isRow ? clean(tds!.last().text()) : rawText;
+    const status = /complete|done|covered|taught/i.test(statusText)
+      ? 'Completed'
+      : /progress|ongoing/i.test(statusText)
+        ? 'In Progress'
+        : 'Planned';
+
+    teachingSchemes.push({
+      subjectShort,
+      unitOrTopic,
+      plannedDate: dates[0],
+      completedDate: dates[1],
+      lectures: lecturesCell,
+      status,
+    });
+  });
+
+  return { notes, assignments, syllabi, labManuals, teachingSchemes };
 }
 
 export function parseNotices(html: string): NoticeItem[] {

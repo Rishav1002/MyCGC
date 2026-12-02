@@ -336,6 +336,40 @@ export function createDemoSnapshot(semesterStart = '2026-07-27'): PortalSnapshot
         { subjectShort: 'DBMS', unit: 'Unit 1', title: 'Relational Algebra & SQL', topics: 'ER Modeling, Joins, Views', status: 'Completed' },
         { subjectShort: 'DAA', unit: 'Unit 3', title: 'Dynamic Programming', topics: 'LCS, Knapsack, Matrix Chain', status: 'In Progress' },
       ],
+      labManuals: [
+        { id: 'demo-lm1', subjectShort: 'OSL', title: 'Exp 1–6: POSIX Threads, Semaphores & Page Replacement', date: formatDdMmYyyy(addDaysIso(todayIso, -12)), docType: 'PDF', downloadUrl: '#' },
+        { id: 'demo-lm2', subjectShort: 'DBMSL', title: 'SQL Triggers, Stored Procedures & Indexing Lab Manual', date: formatDdMmYyyy(addDaysIso(todayIso, -9)), docType: 'PDF', downloadUrl: '#' },
+        { id: 'demo-lm3', subjectShort: 'CNL', title: 'Wireshark Packet Capture & Subnetting Workbook', date: formatDdMmYyyy(addDaysIso(todayIso, -5)), docType: 'DOCX', downloadUrl: '#' },
+      ],
+      teachingSchemes: [
+        { subjectShort: 'OS', unitOrTopic: 'Unit 1: Processes, Threads & CPU Scheduling', plannedDate: '10/08/2026', completedDate: '12/08/2026', lectures: '8', status: 'Completed' },
+        { subjectShort: 'OS', unitOrTopic: 'Unit 2: Deadlocks & Memory Management', plannedDate: '04/09/2026', completedDate: '05/09/2026', lectures: '9', status: 'Completed' },
+        { subjectShort: 'DBMS', unitOrTopic: 'Unit 3: Normalization (1NF to BCNF) & Indexing', plannedDate: '22/09/2026', completedDate: '24/09/2026', lectures: '7', status: 'Completed' },
+        { subjectShort: 'DAA', unitOrTopic: 'Unit 4: Dynamic Programming & Backtracking', plannedDate: '18/10/2026', lectures: '8', status: 'In Progress' },
+        { subjectShort: 'CN', unitOrTopic: 'Unit 5: Application Layer & TLS Security', plannedDate: '08/11/2026', lectures: '6', status: 'Planned' },
+      ],
     },
+    spiCpiHistory: [
+      { semester: 'Sem 1', spi: 8.24, cpi: 8.24, status: 'Pass' },
+      { semester: 'Sem 2', spi: 8.58, cpi: 8.41, status: 'Pass' },
+      { semester: 'Sem 3', spi: 8.85, cpi: 8.56, status: 'Pass' },
+      { semester: 'Sem 4', spi: 8.88, cpi: 8.64, status: 'Pass' },
+    ],
+    finalResults: [
+      {
+        semester: 'SEM 3',
+        examSession: 'Nov–Dec 2025 (Provisional)',
+        sgpa: '8.85',
+        cgpa: '8.56',
+        status: 'PASS',
+        subjects: [
+          { subjectCode: 'BTCS301', subjectName: 'Data Structures & Algorithms', credits: 4, grade: 'A+', status: 'Pass' },
+          { subjectCode: 'BTCS302', subjectName: 'Object Oriented Programming', credits: 4, grade: 'O', status: 'Pass' },
+          { subjectCode: 'BTCS303', subjectName: 'Computer Organization & Architecture', credits: 3, grade: 'A', status: 'Pass' },
+          { subjectCode: 'BTCS304', subjectName: 'Discrete Mathematics', credits: 4, grade: 'A+', status: 'Pass' },
+          { subjectCode: 'BTCS305', subjectName: 'Digital Electronics', credits: 3, grade: 'A', status: 'Pass' },
+        ],
+      },
+    ],
   };
 }

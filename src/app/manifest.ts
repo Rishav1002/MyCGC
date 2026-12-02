@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'My CGC',
     short_name: 'My CGC',
-    description: 'Structured Student Dashboard with an improved UI.',
+    description: 'A faster and cleaner UI built on top of the CGC University, Mohali ERP Portal.',
     start_url: '/',
     display: 'standalone',
     background_color: '#0B0E16',

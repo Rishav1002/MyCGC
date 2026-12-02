@@ -339,38 +339,7 @@ input[type='password']::-ms-clear {
   display: none;
 }
 
-/* Custom Tactile Attendance Target Range Slider */
-.goal-range {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 100%;
-  border-radius: 9999px;
-  background: transparent;
-  border: none;
-  outline: none;
-  margin: 0;
-  cursor: pointer;
-}
-
-.goal-range::-webkit-slider-runnable-track {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 22px;
-  background: transparent;
-  border: none;
-}
-
-.goal-range::-moz-range-track {
-  height: 22px;
-  background: transparent;
-  border: none;
-}
-
-.goal-range::-moz-focus-outer {
-  border: 0;
-}
-
+/* Numeric input spin-button reset for Attendance Target */
 .goal-input {
   -moz-appearance: textfield;
   appearance: textfield;
@@ -380,32 +349,6 @@ input[type='password']::-ms-clear {
 .goal-input::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
-}
-
-.goal-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 9999px;
-  background: #ffffff;
-  border: 2.5px solid var(--brand-spine);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
-  transition: transform 150ms var(--ease-pop);
-}
-
-.goal-range::-webkit-slider-thumb:active {
-  transform: scale(1.12);
-}
-
-.goal-range::-moz-range-thumb {
-  width: 22px;
-  height: 22px;
-  border-radius: 9999px;
-  background: #ffffff;
-  border: 2.5px solid var(--brand-spine);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
-  transition: transform 150ms var(--ease-pop);
 }
 
 /* Uniform Minimal Dotted-Square Background Pattern */
@@ -745,5 +688,84 @@ input[type='password']::-ms-clear {
     transition: none !important;
     transform: none !important;
     opacity: 1 !important;
+  }
+}
+
+/* Start Tour & Privacy Modal Choreography */
+@keyframes tourModalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tourStepNext {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tourStepPrev {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.tour-modal-pop {
+  animation: tourModalPop 220ms var(--ease-pop) both;
+}
+
+.tour-step-next {
+  animation: tourStepNext 300ms var(--ease-pop) both;
+}
+
+.tour-step-prev {
+  animation: tourStepPrev 300ms var(--ease-pop) both;
+}
+
+@keyframes tourCurveDraw {
+  from {
+    stroke-dashoffset: 620;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.tour-curve-draw {
+  stroke-dasharray: 620;
+  stroke-dashoffset: 0;
+  animation: tourCurveDraw 850ms var(--ease-ui) forwards;
+}
+
+/* Print optimization for Offline Exam Day Pass */
+@media print {
+  header.glass-topbar,
+  nav[aria-label='Primary navigation'],
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0e1120 !important;
+  }
+  .exam-pass-print {
+    box-shadow: none !important;
+    border: 1.5px solid #1e293b !important;
+    break-inside: avoid;
   }
 }

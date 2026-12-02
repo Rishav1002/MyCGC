@@ -34,7 +34,6 @@ import {
   formatPct,
   formatProgramShort,
   formatSemester,
-  hasRealValue,
 } from '@/lib/format';
 import {
   clearAllLocalData,
@@ -52,8 +51,10 @@ import {
 } from '@/lib/storage';
 import { applyDocumentTheme } from '@/lib/theme';
 import { createDemoSnapshot } from '@/lib/demo-data';
+import { LegalPrivacySheet } from '@/components/LegalPrivacySheet';
 import { DashboardSkeleton } from '@/components/Skeletons';
 import { TodayView } from '@/components/TodayView';
+import { TourModal } from '@/components/TourModal';
 import type { NavPage, PortalSnapshot, SyncModuleStatus, UserSettings } from '@/types/portal';
 
 const AttendanceView = dynamic(
@@ -78,7 +79,7 @@ type DockTabId = 'today' | 'attendance' | 'routine' | 'profile' | 'more';
 const DOCK_TABS: { id: DockTabId; label: string; icon: typeof Home }[] = [
   { id: 'today', label: 'Today', icon: Home },
   { id: 'attendance', label: 'Attend', icon: ClipboardCheck },
-  { id: 'routine', label: 'Schedule', icon: CalendarDays },
+  { id: 'routine', label: 'Log', icon: CalendarDays },
   { id: 'profile', label: 'Profile', icon: UserRound },
   { id: 'more', label: 'More', icon: LayoutGrid },
 ];
@@ -97,7 +98,7 @@ const MORE_SUBPAGES = new Set<NavPage>([
 const PAGE_TITLES: Record<NavPage, string> = {
   today: 'Today',
   attendance: 'Attendance',
-  routine: 'Routine',
+  routine: 'Log',
   profile: 'Profile',
   more: 'More',
   marks: 'Results',
@@ -297,6 +298,13 @@ function mergeSnapshotWithPrevious(
     holidays: preserve('holidays', prev.holidays.length > 0) ? prev.holidays : fresh.holidays,
     academic,
     facultyBySubject,
+    spiCpiHistory:
+      fresh.spiCpiHistory && fresh.spiCpiHistory.length > 0
+        ? fresh.spiCpiHistory
+        : prev.spiCpiHistory,
+    finalResults: preserve('finalResults', (prev.finalResults?.length ?? 0) > 0)
+      ? prev.finalResults
+      : fresh.finalResults,
     dateLogs: { ...prev.dateLogs, ...fresh.dateLogs },
   };
 }
@@ -384,6 +392,8 @@ export function PortalShell() {
   } | null>(null);
   const suppressDockClickRef = useRef(false);
 
+  const [tourOpen, setTourOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [notifMounted, setNotifMounted] = useState(false);
   const [notifClosing, setNotifClosing] = useState(false);
   const [notifAcked, setNotifAcked] = useState(false);
@@ -1093,7 +1103,7 @@ export function PortalShell() {
       } else if (e.key.toLowerCase() === 't') {
         toggleLightDark();
       } else if (e.key.toLowerCase() === 'r') {
-        void syncWholePortal({ mode: 'quick', forceRebuild: false });
+        void syncWholePortal({ mode: 'full', forceRebuild: false });
       } else if (e.key.toLowerCase() === 's') {
         navigateTo('settings');
       } else if (e.key.toLowerCase() === 'm') {
@@ -1536,7 +1546,7 @@ export function PortalShell() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => void syncWholePortal({ mode: 'quick', forceRebuild: false })}
+                  onClick={() => void syncWholePortal({ mode: 'full', forceRebuild: false })}
                   className="font-bold underline"
                 >
                   Retry
@@ -1628,7 +1638,16 @@ export function PortalShell() {
             />
           )}
 
-          {activePage === 'routine' && <RoutineView snapshot={snapshot} />}
+          {activePage === 'routine' && (
+            <RoutineView
+              snapshot={snapshot}
+              subjects={subjects}
+              overallPresent={overallPresent}
+              overallTotal={overallTotal}
+              attendanceGoal={settings.attendanceGoal}
+              onFetchSingleDate={fetchSingleDateLog}
+            />
+          )}
 
           {(activePage === 'marks' || activePage === 'datesheet') && (
             <ExamsView
@@ -1654,14 +1673,15 @@ export function PortalShell() {
               onLogout={() => void handleLogout()}
               isSyncing={isSyncing}
               syncToast={syncToast}
-              onSyncNow={() => void syncWholePortal({ mode: 'quick', forceRebuild: false })}
-              onFullRebuild={() => void syncWholePortal({ mode: 'full', forceRebuild: true })}
+              onSyncNow={() => void syncWholePortal({ mode: 'full', forceRebuild: false })}
               verifyingPortal={verifyingPortal}
               verifyMessage={verifyMessage}
               onVerifyPortal={() => void handleVerifyPortal()}
               onDownloadDocument={(url, title) =>
                 void handleDownloadDocument(url, title)
               }
+              onOpenTour={() => setTourOpen(true)}
+              onOpenPrivacy={() => setPrivacyOpen(true)}
             />
           )}
         </div>
@@ -1789,6 +1809,9 @@ export function PortalShell() {
           })}
         </div>
       </nav>
+
+      <TourModal open={tourOpen} onClose={() => setTourOpen(false)} />
+      <LegalPrivacySheet open={privacyOpen} onClose={() => setPrivacyOpen(false)} />
     </div>
   );
 }

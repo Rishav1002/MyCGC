@@ -7,11 +7,14 @@ import {
   Eye,
   EyeOff,
   Lock,
+  PlayCircle,
   ShieldCheck,
   Sparkles,
   User,
 } from 'lucide-react';
+import { LegalPrivacySheet } from '@/components/LegalPrivacySheet';
 import { MyCgcLogo } from '@/components/Logo';
+import { TourModal } from '@/components/TourModal';
 import { applyDocumentTheme } from '@/lib/theme';
 import {
   loadCachedSnapshot,
@@ -27,9 +30,9 @@ import {
 import type { PortalSnapshot, ThemeMode } from '@/types/portal';
 
 /**
- * Focused Spines Login Page (/login):
- * Authenticates with CGC ERP and immediately enters the workspace;
- * full semester attendance history syncs automatically inside the dashboard.
+ * Clean Login Page (/login):
+ * - Includes CGC Portal Extension pill & description
+ * - Launches shared-demo Start Tour modal & Lightweight Legal/Privacy Sheet
  */
 export default function ErpLoginPage() {
   const router = useRouter();
@@ -41,6 +44,8 @@ export default function ErpLoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [syncStage, setSyncStage] = useState<string | null>(null);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
 
   useEffect(() => {
     document.title = 'My CGC - Sign In';
@@ -135,16 +140,17 @@ export default function ErpLoginPage() {
       </div>
 
       <main className="relative z-10 mx-auto w-full max-w-md py-6">
-        <div className="spine-card p-6 sm:p-8 space-y-6">
+        <div className="spine-card p-6 sm:p-8 space-y-5">
+          {/* Brand Header (Option 2: Clean Logo + Name + Full Description) */}
           <div className="flex items-center gap-3.5">
-            <MyCgcLogo size={52} />
-            <div>
-              <h1 className="font-display text-xl font-bold text-[var(--text-ink)]">
+            <MyCgcLogo size={60} />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <h1 className="font-display text-xl font-bold text-[var(--text-ink)] leading-tight">
                 <span className="font-extrabold">My</span>{' '}
                 <span className="font-semibold opacity-75">CGC</span>
               </h1>
-              <p className="text-xs text-[var(--text-mute)]">
-                Structured Student Dashboard with an improved UI.
+              <p className="text-[11.5px] text-[var(--text-mute)] leading-snug">
+                A faster and cleaner UI built on top of the CGC ERP Portal.
               </p>
             </div>
           </div>
@@ -243,32 +249,57 @@ export default function ErpLoginPage() {
               <div className="space-y-2.5">
                 <button
                   type="submit"
-                  className="w-full min-h-[44px] rounded-full bg-[var(--brand-spine)] px-4 py-2.5 text-sm font-semibold text-[var(--brand-ink)] inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
+                  className="w-full min-h-[44px] rounded-full bg-[var(--brand-spine)] px-4 py-2.5 text-sm font-semibold text-[#101218] inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
                 >
                   <span>Sign in</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={enterDemoMode}
-                  className="spine-control w-full min-h-[42px] !rounded-full px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-ink)] inline-flex items-center justify-center gap-2"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
-                  <span>Try Live Demo</span>
-                </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={enterDemoMode}
+                    className="spine-control w-full min-h-[42px] !rounded-full px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-ink)] inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--brand-spine)] shrink-0" />
+                    <span>Try Live Demo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTourOpen(true)}
+                    className="spine-control w-full min-h-[42px] !rounded-full px-3 py-2 text-xs font-bold text-[var(--brand-spine)] inline-flex items-center justify-center gap-1.5"
+                  >
+                    <PlayCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Start Tour</span>
+                  </button>
+                </div>
               </div>
             </form>
           )}
 
-          <div className="pt-4 border-t border-[var(--border-rule)] flex items-start gap-2.5 text-xs text-[var(--text-mute)]">
-            <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--status-safe)' }} />
-            <span>
-              Encrypted HTTPS session with student.cgc.ac.in. Passwords are never saved to this device.
-            </span>
+          <div className="pt-4 border-t border-[var(--border-rule)] flex items-start justify-between gap-3 text-xs text-[var(--text-mute)]">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <ShieldCheck
+                className="h-4 w-4 shrink-0 mt-0.5"
+                style={{ color: 'var(--status-safe)' }}
+              />
+              <span className="leading-relaxed">
+                Encrypted HTTPS session with student.cgc.ac.in. Passwords are never saved.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPrivacyOpen(true)}
+              className="shrink-0 font-semibold text-[var(--brand-spine)] hover:underline pt-0.5"
+            >
+              Privacy
+            </button>
           </div>
         </div>
       </main>
+
+      <TourModal open={tourOpen} onClose={() => setTourOpen(false)} />
+      <LegalPrivacySheet open={privacyOpen} onClose={() => setPrivacyOpen(false)} />
     </div>
   );
 }

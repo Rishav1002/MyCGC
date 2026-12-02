@@ -1,6 +1,5 @@
 import type {
   AttendanceStatus,
-  ChartDataPayload,
   ExamDateItem,
   LectureLogEntry,
   PortalSnapshot,

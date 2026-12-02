@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Clock, FileSpreadsheet, MapPin } from 'lucide-react';
+import { Award, Clock, FileSpreadsheet, MapPin, TrendingUp } from 'lucide-react';
 import { computeExamStats } from '@/lib/attendance-math';
 import { formatDateDdMmYyyy } from '@/lib/format';
 import { RingGauge } from '@/components/Charts';
@@ -35,6 +35,7 @@ export function ExamsView({ snapshot, section, animateKey }: ExamsViewProps) {
   const [selectedExamType, setSelectedExamType] = useState<string>(
     () => examTypesForSem[examTypesForSem.length - 1] ?? 'MST-2',
   );
+  const [resultsMode, setResultsMode] = useState<'internal' | 'final'>('internal');
 
   const activeResultGroup = useMemo(() => {
     const exact = snapshot.results.find(
@@ -72,6 +73,171 @@ export function ExamsView({ snapshot, section, animateKey }: ExamsViewProps) {
     <div className="space-y-5">
       {section === 'marks' ? (
         <div className="space-y-4">
+          {/* Internal vs Provisional Final Toggle + Semester SPI/CPI Trend */}
+          <div className="spine-card p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="spine-segment">
+              <button
+                type="button"
+                onClick={() => setResultsMode('internal')}
+                className={`spine-seg-btn ${resultsMode === 'internal' ? 'active' : ''}`}
+              >
+                Internal (MST)
+              </button>
+              <button
+                type="button"
+                onClick={() => setResultsMode('final')}
+                className={`spine-seg-btn ${resultsMode === 'final' ? 'active' : ''}`}
+              >
+                Final Result ({snapshot.finalResults?.length ?? 0})
+              </button>
+            </div>
+
+            {snapshot.spiCpiHistory && snapshot.spiCpiHistory.length > 0 && (
+              <div className="flex items-center gap-2 text-xs tnum">
+                <TrendingUp className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
+                <span className="text-[var(--text-mute)]">Current CGPA:</span>
+                <span className="font-display font-extrabold text-[var(--text-ink)]">
+                  {snapshot.spiCpiHistory[snapshot.spiCpiHistory.length - 1].cpi.toFixed(2)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Semester SPI / CPI Trend Chart */}
+          {snapshot.spiCpiHistory && snapshot.spiCpiHistory.length > 0 && (
+            <div className="spine-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-[var(--text-ink)] inline-flex items-center gap-1.5">
+                  <TrendingUp className="h-4 w-4 text-[var(--brand-spine)]" />
+                  <span>Semester SPI &amp; CPI Trend</span>
+                </div>
+                <div className="flex items-center gap-3 text-[11px] font-semibold">
+                  <span className="inline-flex items-center gap-1 text-[var(--brand-spine)]">
+                    <span className="w-2 h-2 rounded-full bg-[var(--brand-spine)]" />
+                    SPI
+                  </span>
+                  <span className="inline-flex items-center gap-1" style={{ color: 'var(--status-safe)' }}>
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--status-safe-fill)' }} />
+                    CPI
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tnum">
+                {snapshot.spiCpiHistory.map((item) => (
+                  <div
+                    key={item.semester}
+                    className="spine-inset border border-[var(--border-subtle)] p-3 space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-[var(--text-ink)]">{item.semester}</span>
+                      {item.status && (
+                        <span
+                          className="rounded-full px-1.5 py-0.5 text-[9.5px] font-bold"
+                          style={{ color: 'var(--status-safe)', backgroundColor: 'var(--status-safe-bg)' }}
+                        >
+                          {item.status}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2 pt-0.5">
+                      <span className="text-xs text-[var(--text-mute)]">
+                        SPI <strong className="text-[var(--brand-spine)]">{item.spi.toFixed(2)}</strong>
+                      </span>
+                      <span className="text-xs text-[var(--text-mute)]">
+                        CPI <strong style={{ color: 'var(--status-safe)' }}>{item.cpi.toFixed(2)}</strong>
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[var(--bg-paper)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[var(--brand-spine)]"
+                        style={{ width: `${Math.min(100, Math.max(10, item.spi * 10))}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {resultsMode === 'final' ? (
+            <div className="space-y-4">
+              {!snapshot.finalResults || snapshot.finalResults.length === 0 ? (
+                <div className="spine-card p-8 text-center space-y-2">
+                  <Award className="mx-auto h-7 w-7 text-[var(--text-mute)]" />
+                  <div className="text-sm font-bold text-[var(--text-ink)]">
+                    No provisional final result published yet
+                  </div>
+
+                </div>
+              ) : (
+                snapshot.finalResults.map((res, rIdx) => (
+                  <div key={`${res.semester}-${rIdx}`} className="spine-card p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-rule)]">
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-[var(--text-ink)]">
+                          {res.semester} · Provisional Result
+                        </h3>
+                        {res.examSession && (
+                          <p className="text-xs text-[var(--text-mute)]">{res.examSession}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 tnum">
+                        {res.sgpa && (
+                          <span className="rounded-full px-3 py-1 text-xs font-bold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
+                            SGPA {res.sgpa}
+                          </span>
+                        )}
+                        {res.cgpa && (
+                          <span
+                            className="rounded-full px-3 py-1 text-xs font-bold"
+                            style={{ color: 'var(--status-safe)', backgroundColor: 'var(--status-safe-bg)' }}
+                          >
+                            CGPA {res.cgpa}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {res.subjects.map((sub, sIdx) => (
+                        <div
+                          key={`${sub.subjectCode}-${sIdx}`}
+                          className="spine-inset border border-[var(--border-subtle)] p-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[var(--text-ink)] truncate">
+                              {sub.subjectName}
+                            </div>
+                            <div className="text-[11px] text-[var(--text-mute)] tnum">
+                              {sub.subjectCode}
+                              {sub.credits ? ` · ${sub.credits} cr` : ''}
+                            </div>
+                          </div>
+                          <span
+                            className="shrink-0 rounded-full px-3 py-1 text-xs font-extrabold tnum"
+                            style={{
+                              color:
+                                sub.grade === 'F' || sub.grade === 'AB'
+                                  ? 'var(--status-risk)'
+                                  : 'var(--status-safe)',
+                              backgroundColor:
+                                sub.grade === 'F' || sub.grade === 'AB'
+                                  ? 'var(--status-risk-bg)'
+                                  : 'var(--status-safe-bg)',
+                            }}
+                          >
+                            {sub.grade}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+          <>
           {/* Semester + MST-1 / MST-2 Filter Bar */}
           <div className="spine-card p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -124,45 +290,35 @@ export function ExamsView({ snapshot, section, animateKey }: ExamsViewProps) {
             </div>
           ) : (
             <>
-              <div className="spine-card p-5 sm:p-6 flex flex-col sm:flex-row items-center gap-6">
-                <RingGauge
-                  value={marksSummary.pct}
-                  size={112}
-                  strokeWidth={10}
-                  status={
-                    marksSummary.pct >= 75
-                      ? 'safe'
-                      : marksSummary.pct >= 50
-                        ? 'warning'
-                        : 'critical'
-                  }
-                  decimals={2}
-                  animateKey={animateKey}
-                />
+              <div className="spine-card p-5 sm:p-6 flex items-center justify-between gap-5 sm:gap-7">
+                <div className="shrink-0">
+                  <RingGauge
+                    value={marksSummary.pct}
+                    size={112}
+                    strokeWidth={10}
+                    status={
+                      marksSummary.pct >= 75
+                        ? 'safe'
+                        : marksSummary.pct >= 50
+                          ? 'warning'
+                          : 'critical'
+                    }
+                    decimals={2}
+                    animateKey={animateKey}
+                  />
+                </div>
 
-                <div className="flex-1 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full">
-                  <div className="spine-inset p-3 border border-[var(--border-rule)]">
+                <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+                  <div className="spine-inset p-3.5 sm:p-4 border border-[var(--border-rule)]">
                     <div className="text-xs text-[var(--text-mute)]">Obtained</div>
-                    <div className="mt-1 text-xl font-bold font-display text-[var(--text-ink)] tnum">
+                    <div className="mt-1 text-xl sm:text-2xl font-bold font-display text-[var(--text-ink)] tnum">
                       <CountUp value={marksSummary.obtained} replayKey={animateKey} /> of {marksSummary.total}
                     </div>
                   </div>
-                  <div className="spine-inset p-3 border border-[var(--border-rule)]">
-                    <div className="text-xs text-[var(--text-mute)]">Cleared</div>
-                    <div className="mt-1 text-xl font-bold font-display tnum" style={{ color: 'var(--status-safe)' }}>
-                      <CountUp value={marksSummary.passCount} replayKey={animateKey} /> of {activeResultGroup.subjects.length}
-                    </div>
-                  </div>
-                  <div className="spine-inset p-3 border border-[var(--border-rule)]">
+                  <div className="spine-inset p-3.5 sm:p-4 border border-[var(--border-rule)]">
                     <div className="text-xs text-[var(--text-mute)]">SGPA</div>
-                    <div className="mt-1 text-xl font-bold font-display text-[var(--brand-spine)] tnum">
+                    <div className="mt-1 text-xl sm:text-2xl font-bold font-display text-[var(--brand-spine)] tnum">
                       {activeResultGroup.spi || snapshot.identity.cgpa}
-                    </div>
-                  </div>
-                  <div className="spine-inset p-3 border border-[var(--border-rule)]">
-                    <div className="text-xs text-[var(--text-mute)]">Exam</div>
-                    <div className="mt-1 text-sm font-bold text-[var(--text-ink)] truncate tnum">
-                      {activeResultGroup.seatNo || activeResultGroup.examType}
                     </div>
                   </div>
                 </div>
@@ -218,9 +374,11 @@ export function ExamsView({ snapshot, section, animateKey }: ExamsViewProps) {
               </div>
             </>
           )}
+          </>
+          )}
         </div>
       ) : (
-        /* Up-Coming Exams Responsive Grid */
+        /* Up-Coming Exams + Offline-First Exam Day Pass */
         <div className="space-y-4">
           {examStats.sorted.length === 0 ? (
             <div className="spine-card p-8 text-center space-y-2">

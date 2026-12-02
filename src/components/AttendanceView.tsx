@@ -1,24 +1,15 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import {
-  Calendar,
-  CalendarClock,
-  MapPin,
-  RotateCcw,
-  UserRound,
-} from 'lucide-react';
-import {
-  buildFacultyDirectory,
   computeAttendanceStats,
   countMissingDates,
   normalizeLectureKind,
-  resolveFacultyName,
-  sanitizeFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import type { TrendPoint } from '@/lib/attendance-math';
-import { formatDateDdMm, formatDateDdMmYyyy, formatPct } from '@/lib/format';
+import { formatPct } from '@/lib/format';
 import { RingGauge, SubjectBarChart, TrendAreaChart } from '@/components/Charts';
 import { CountUp } from '@/components/CountUp';
 import { ScrollRevealCard } from '@/components/ScrollReveal';
@@ -36,16 +27,7 @@ interface AttendanceViewProps {
   semesterStart: string;
   isDark?: boolean;
   animateKey?: number | string;
-  onFetchSingleDate: (dateIso: string) => Promise<void>;
-}
-
-interface MergedLectureRow {
-  key: string;
-  shortCode: string;
-  timeRange: string;
-  room: string;
-  faculty: string;
-  status: 'Present' | 'Absent' | 'Scheduled' | 'Unmarked';
+  onFetchSingleDate?: (dateIso: string) => Promise<void>;
 }
 
 /**
@@ -66,10 +48,8 @@ export function AttendanceView({
   semesterStart,
   isDark = false,
   animateKey,
-  onFetchSingleDate,
 }: AttendanceViewProps) {
   const todayIso = useMemo(() => toLocalIsoDate(), []);
-  const dateInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeLogDates = useMemo(
     () =>
@@ -100,19 +80,7 @@ export function AttendanceView({
     return Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
   }, [activeLogDates, semesterStart, todayIso]);
 
-  const upcomingDates = useMemo(() => {
-    const out: string[] = [];
-    const base = new Date(`${todayIso}T12:00:00`);
-    for (let i = 1; i <= 3; i++) {
-      const d = new Date(base);
-      d.setDate(base.getDate() + i);
-      out.push(toLocalIsoDate(d));
-    }
-    return out;
-  }, [todayIso]);
 
-  const [selectedDate, setSelectedDate] = useState<string>('');
-  const [fetchingSingle, setFetchingSingle] = useState(false);
   const [focusedCode, setFocusedCode] = useState<string | null>(null);
   const [dataSource, setDataSource] = useState<'live' | 'erp'>('live');
   const [simMap, setSimMap] = useState<Record<string, { p: number; a: number }>>({});
@@ -261,117 +229,6 @@ export function AttendanceView({
       }),
     [displaySubjects, goalPct, fullHistorySynced, dataSource],
   );
-
-  const facultyDirectory = useMemo(() => buildFacultyDirectory(snapshot), [snapshot]);
-
-  const activeDate = selectedDate || todayIso;
-
-  const mergedLectures = useMemo<MergedLectureRow[]>(() => {
-    const dayLogs = snapshot.dateLogs[activeDate] ?? [];
-    const jsDay = new Date(`${activeDate}T12:00:00`).getDay();
-    const routineForDay = snapshot.weeklyRoutine
-      .filter((s) => s.dayIndex === jsDay)
-      .sort((a, b) => a.startMins - b.startMins);
-
-    const usedLogIndices = new Set<number>();
-    const rows: MergedLectureRow[] = [];
-
-    routineForDay.forEach((slot, idx) => {
-      const slotShort = slot.subjectShort.trim().toUpperCase();
-      const slotKind = normalizeLectureKind(slot.lectureType);
-
-      let matchIdx = dayLogs.findIndex(
-        (l, li) =>
-          !usedLogIndices.has(li) &&
-          l.subjectShort.trim().toUpperCase() === slotShort &&
-          normalizeLectureKind(l.lectureType) === slotKind,
-      );
-      if (matchIdx === -1) {
-        matchIdx = dayLogs.findIndex(
-          (l, li) =>
-            !usedLogIndices.has(li) &&
-            l.subjectShort.trim().toUpperCase() === slotShort,
-        );
-      }
-
-      const matched = matchIdx >= 0 ? dayLogs[matchIdx] : null;
-      if (matchIdx >= 0) usedLogIndices.add(matchIdx);
-
-      const resolvedFaculty = sanitizeFacultyName(
-        resolveFacultyName(
-          slot.subjectShort,
-          matched?.facultyInitials || slot.faculty || '',
-          facultyDirectory,
-          undefined,
-          slot.subjectName,
-        ),
-      );
-
-      rows.push({
-        key: `${activeDate}-slot-${slot.index}-${idx}-${slotShort}`,
-        shortCode: slot.subjectShort,
-        timeRange: matched?.timeRange || slot.timeRange,
-        room: slot.room || '',
-        faculty: resolvedFaculty === 'Faculty' ? '' : resolvedFaculty,
-        status: matched
-          ? matched.status
-          : activeDate > todayIso
-            ? 'Scheduled'
-            : 'Unmarked',
-      });
-    });
-
-    dayLogs.forEach((log, li) => {
-      if (usedLogIndices.has(li)) return;
-      const short = log.subjectShort.trim().toUpperCase();
-      const resolvedFaculty = sanitizeFacultyName(
-        resolveFacultyName(
-          log.subjectShort,
-          log.facultyInitials || '',
-          facultyDirectory,
-        ),
-      );
-      rows.push({
-        key: `${activeDate}-extra-${log.index}-${li}-${short}`,
-        shortCode: log.subjectShort,
-        timeRange: log.timeRange,
-        room: '',
-        faculty: resolvedFaculty === 'Faculty' ? '' : resolvedFaculty,
-        status: log.status,
-      });
-    });
-
-    return rows;
-  }, [activeDate, facultyDirectory, snapshot.dateLogs, snapshot.weeklyRoutine, todayIso]);
-
-  const markedCount = useMemo(
-    () => mergedLectures.filter((r) => r.status === 'Present' || r.status === 'Absent').length,
-    [mergedLectures],
-  );
-
-  const openCalendarPicker = () => {
-    const input = dateInputRef.current;
-    if (!input) return;
-    try {
-      const pickerInput = input as HTMLInputElement & { showPicker?: () => void };
-      if (typeof pickerInput.showPicker === 'function') {
-        pickerInput.showPicker();
-      } else {
-        input.focus();
-        input.click();
-      }
-    } catch {
-      input.focus();
-      input.click();
-    }
-  };
-
-  const quickDatePills = useMemo(() => {
-    const pastFour = activeLogDates.filter((d) => d < todayIso).slice(0, 4);
-    return Array.from(new Set([...pastFour, todayIso, ...upcomingDates])).sort((a, b) =>
-      a.localeCompare(b),
-    );
-  }, [todayIso, upcomingDates, activeLogDates]);
 
   return (
     <div className="space-y-6">
@@ -536,156 +393,6 @@ export function AttendanceView({
             </div>
           </div>
         </div>
-      </section>
-
-      {/* 2. Lecture Log (Above Subject-Wise Attendance & Attendance Progress) */}
-      <section className="spine-card p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-[var(--text-ink)]">
-              Lecture Log
-            </h3>
-            <span className="rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] px-3 py-1 text-xs tnum font-semibold text-[var(--text-secondary)]">
-              {formatDateDdMmYyyy(activeDate)}
-            </span>
-            {mergedLectures.length > 0 && (
-              <span className="rounded-full bg-[var(--brand-soft)] px-3 py-1 text-[11px] font-semibold tnum text-[var(--brand-spine)]">
-                {mergedLectures.length} {mergedLectures.length === 1 ? 'lecture' : 'lectures'}
-                {markedCount > 0 ? ` · ${markedCount} marked` : ''}
-              </span>
-            )}
-          </div>
-
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={openCalendarPicker}
-              aria-label="Pick lecture log date"
-              title="Select date"
-              className="spine-control h-9 w-9 inline-flex items-center justify-center text-[var(--brand-spine)] hover:border-[var(--brand-spine)]"
-            >
-              <Calendar className="h-4 w-4" />
-            </button>
-            <input
-              ref={dateInputRef}
-              type="date"
-              value={activeDate}
-              onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-              aria-label="Pick lecture log date"
-              className="absolute inset-0 h-full w-full opacity-0 cursor-pointer z-10"
-            />
-          </div>
-        </div>
-
-        {/* Date strip (4 previous, Today, 3 upcoming) */}
-        <div
-          data-no-tab-swipe
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
-        >
-          {quickDatePills.map((d) => {
-            const active = d === activeDate;
-            const label = d === todayIso ? 'Today' : formatDateDdMm(d);
-            return (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setSelectedDate(d)}
-                className={`shrink-0 tnum rounded-full px-3 py-1 text-xs font-medium min-h-[32px] border transition-colors ${
-                  active
-                    ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)] font-semibold'
-                    : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        {mergedLectures.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {mergedLectures.map((row) => {
-              const pillStyle =
-                row.status === 'Present'
-                  ? { color: 'var(--status-safe)', backgroundColor: 'var(--status-safe-bg)' }
-                  : row.status === 'Absent'
-                    ? { color: 'var(--status-risk)', backgroundColor: 'var(--status-risk-bg)' }
-                    : row.status === 'Scheduled'
-                      ? { color: 'var(--brand-spine)', backgroundColor: 'var(--brand-soft)' }
-                      : { color: 'var(--text-mute)', backgroundColor: 'var(--bg-paper)' };
-
-              const stripeColor =
-                row.status === 'Present'
-                  ? 'var(--status-safe-fill)'
-                  : row.status === 'Absent'
-                    ? 'var(--status-risk-fill)'
-                    : 'var(--border-strong)';
-
-              return (
-                <div
-                  key={row.key}
-                  className="spine-inset overflow-hidden border border-[var(--border-rule)] flex items-stretch"
-                >
-                  <div className="w-1 shrink-0" style={{ backgroundColor: stripeColor }} />
-                  <div className="flex-1 px-3.5 py-3 space-y-2 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-extrabold text-[var(--text-ink)] truncate">
-                        {row.shortCode}
-                      </span>
-                      <span
-                        className="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
-                        style={pillStyle}
-                      >
-                        {row.status}
-                      </span>
-                    </div>
-
-                    <div className="space-y-1 text-[11px]">
-                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[var(--text-secondary)] tnum font-medium">
-                        <span>{row.timeRange}</span>
-                        {row.room && (
-                          <span className="inline-flex items-center gap-1 text-[var(--text-mute)]">
-                            <MapPin className="h-3 w-3 shrink-0" />
-                            {row.room}
-                          </span>
-                        )}
-                      </div>
-                      {row.faculty && (
-                        <div className="flex items-center gap-1.5 text-[var(--text-mute)] truncate">
-                          <UserRound className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{row.faculty}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="spine-inset p-4 border border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-mute)]">
-            <span className="inline-flex items-center gap-1.5">
-              <CalendarClock className="h-3.5 w-3.5" />
-              {activeDate > todayIso
-                ? `No lectures scheduled on ${formatDateDdMmYyyy(activeDate)}.`
-                : `No lectures logged on ${formatDateDdMmYyyy(activeDate)}.`}
-            </span>
-            {activeDate <= todayIso && (
-              <button
-                type="button"
-                disabled={fetchingSingle}
-                onClick={async () => {
-                  setFetchingSingle(true);
-                  await onFetchSingleDate(activeDate);
-                  setFetchingSingle(false);
-                }}
-                className="spine-control px-3 py-1.5 text-xs font-semibold text-[var(--brand-spine)]"
-              >
-                {fetchingSingle ? 'Checking…' : 'Fetch date'}
-              </button>
-            )}
-          </div>
-        )}
       </section>
 
       {/* 3. Subject-Wise Attendance & Attendance Progress Charts */}

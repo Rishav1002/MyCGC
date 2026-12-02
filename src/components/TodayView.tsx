@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
+  CalendarDays,
   Check,
   CheckCircle2,
   Coffee,
@@ -117,6 +119,31 @@ export function TodayView({
     snapshot.todayLectures.map((l) => [l.subjectShort.toUpperCase(), l.status]),
   );
   const facultyDir = buildFacultyDirectory(snapshot);
+
+  // Next Scheduled Day All Lectures Prep + Smart Empty State
+  const todayHoliday = snapshot.holidays.find((h) => {
+    const dStr = formatDateDdMmYyyy(todayIso);
+    return h.date === dStr || h.date === todayIso;
+  });
+
+  const nextScheduledDay = (() => {
+    for (let offset = 1; offset <= 7; offset++) {
+      const checkIdx = (todayDayIdx + offset) % 7;
+      const dayList = snapshot.weeklyRoutine
+        .filter((s) => s.dayIndex === checkIdx)
+        .sort((a, b) => a.startMins - b.startMins);
+      if (dayList.length > 0) {
+        return {
+          dayName: dayList[0].dayName,
+          count: dayList.length,
+          firstSlot: dayList[0],
+          slots: dayList,
+        };
+      }
+    }
+    return null;
+  })();
+
 
   return (
     <div className="space-y-5">
@@ -256,10 +283,41 @@ export function TodayView({
             </div>
 
             {todayRoutine.length === 0 ? (
-              <div className="py-8 text-center space-y-2">
+              <div className="py-6 px-3 text-center space-y-3">
                 <CheckCircle2 className="mx-auto h-7 w-7" style={{ color: 'var(--status-safe)' }} />
-                <div className="text-sm font-bold text-[var(--text-ink)]">
-                  No lectures today
+                <div className="space-y-1">
+                  <div className="text-sm font-bold text-[var(--text-ink)]">
+                    {todayHoliday ? `Holiday · ${todayHoliday.title}` : 'No lectures today'}
+                  </div>
+                  <p className="text-xs text-[var(--text-mute)]">
+                    {nextScheduledDay
+                      ? `Next class: ${nextScheduledDay.dayName} · ${nextScheduledDay.firstSlot.subjectShort} at ${
+                          nextScheduledDay.firstSlot.startMins > 0
+                            ? formatMins24h(nextScheduledDay.firstSlot.startMins)
+                            : nextScheduledDay.firstSlot.timeRange
+                        } (${nextScheduledDay.count} lectures)`
+                      : upcomingExams[0]
+                        ? `Next exam: ${upcomingExams[0].subjectShort} on ${formatDateDdMmYyyy(upcomingExams[0].isoDate || upcomingExams[0].dateStr)}`
+                        : 'Your schedule is clear for today.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('routine')}
+                    className="spine-control !rounded-full px-3.5 py-1.5 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5"
+                  >
+                    <CalendarDays className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
+                    <span>View Week</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('academic')}
+                    className="spine-control !rounded-full px-3.5 py-1.5 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#6F8BFF]" />
+                    <span>Notes &amp; Tasks</span>
+                  </button>
                 </div>
               </div>
             ) : (
@@ -480,14 +538,29 @@ export function TodayView({
                                 </span>
 
                                 <div className="relative z-10 space-y-2.5">
-                                  <div className="flex items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
                                     <span className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-white/95">
                                       <span className="h-2 w-2 rounded-full bg-white animate-pulse shrink-0" />
                                       Happening now
                                     </span>
-                                    <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold tnum bg-white/20 text-white">
-                                      {minsRemaining} min left
-                                    </span>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <span
+                                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
+                                          markedStatus === 'Present'
+                                            ? 'bg-[#22C55E]/25 text-[#86EFAC] border border-[#4ADE80]/40'
+                                            : markedStatus === 'Absent'
+                                              ? 'bg-[#EF4444]/25 text-[#FCA5A5] border border-[#F87171]/40'
+                                              : 'bg-white/15 text-white/85 border border-white/20'
+                                        }`}
+                                      >
+                                        {markedStatus === 'Present' && <Check className="h-3 w-3" />}
+                                        {markedStatus === 'Absent' && <X className="h-3 w-3" />}
+                                        {markedStatus ? `Marked ${markedStatus}` : 'Unmarked'}
+                                      </span>
+                                      <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold tnum bg-white/20 text-white">
+                                        {minsRemaining} min left
+                                      </span>
+                                    </div>
                                   </div>
 
                                   <h3 className="font-display text-base sm:text-lg font-extrabold leading-snug tracking-tight pr-16 text-white">
@@ -621,11 +694,13 @@ export function TodayView({
                 onClick={() => onNavigate('routine')}
                 className="inline-flex items-center gap-1 font-bold text-[#F08A38] hover:underline"
               >
-                <span>Schedule</span>
+                <span>Log</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           </section>
+
+
         </div>
 
         {/* Right Side: Up-Coming Exams + Events */}
@@ -652,7 +727,7 @@ export function TodayView({
                 {snapshot.exams.length > 0 ? 'All exams completed.' : 'No upcoming exams.'}
               </p>
             ) : (
-              <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1 glass-scrollbar">
+              <div className="space-y-2 max-h-[280px] lg:max-h-none overflow-y-auto lg:overflow-visible pr-1 lg:pr-0 glass-scrollbar">
                 {upcomingExams.map((ex) => {
                   const dateMs = new Date(`${ex.isoDate}T00:00:00`).getTime();
                   const todayStart = new Date();

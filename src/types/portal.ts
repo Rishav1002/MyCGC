@@ -182,6 +182,49 @@ export interface AcademicSubjectHub {
   faculty?: string;
 }
 
+export interface SpiCpiEntry {
+  semester: string;
+  spi: number;
+  cpi: number;
+  status?: string;
+}
+
+export interface FinalResultSubject {
+  subjectCode: string;
+  subjectName: string;
+  credits?: number;
+  grade: string;
+  status?: string;
+}
+
+export interface FinalProvisionalResult {
+  semester: string;
+  examSession?: string;
+  sgpa?: string;
+  cgpa?: string;
+  status?: string;
+  subjects: FinalResultSubject[];
+  rawSummary?: string;
+}
+
+export interface LabManualItem {
+  id: string;
+  subjectShort: string;
+  title: string;
+  date?: string;
+  docType?: string;
+  downloadUrl?: string;
+}
+
+export interface TeachingSchemeItem {
+  subjectShort: string;
+  unitOrTopic: string;
+  plannedDate?: string;
+  completedDate?: string;
+  lectures?: string;
+  status: string;
+}
+
 export interface AcademicHubData {
   totalAssignments: number;
   submittedAssignments: number;
@@ -189,6 +232,8 @@ export interface AcademicHubData {
   recentContent: EContentItem[];
   assignments?: AssignmentItem[];
   syllabi?: SyllabusItem[];
+  labManuals?: LabManualItem[];
+  teachingSchemes?: TeachingSchemeItem[];
 }
 
 export interface PortalSnapshot {
@@ -212,6 +257,8 @@ export interface PortalSnapshot {
   holidays: HolidayItem[];
   academic: AcademicHubData;
   facultyBySubject?: Record<string, string>;
+  spiCpiHistory?: SpiCpiEntry[];
+  finalResults?: FinalProvisionalResult[];
 }
 
 export type SubjectSortOrder = 'default' | 'low-high' | 'high-low';
@@ -252,4 +299,5 @@ export interface SyncModuleStatus {
   holidays: boolean;
   academic: boolean;
   subjectDetails: boolean;
+  finalResults?: boolean;
 }

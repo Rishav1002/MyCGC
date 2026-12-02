@@ -1,20 +1,21 @@
 # My CGC
 
-**Structured Student Dashboard with an improved UI.**
+**A faster and cleaner UI built on top of the CGC University, Mohali ERP Portal.**
 
-[![Next.js 15](https://img.shields.io/badge/Next.js-15-000000?style=flat-square&logo=next.js)](https://nextjs.org/)
-[![React 19](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
-[![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=flat-square&logo=tailwindcss)](https://tailwindcss.com/)
+[Next.js 15](https://www.google.com/search?q=https%3A%2F%2Fnextjs.org%2F)
+[React 19](https://www.google.com/search?q=https%3A%2F%2Freact.dev%2F)
+[TypeScript](https://www.google.com/search?q=https%3A%2F%2Fwww.typescriptlang.org%2F)
+[Tailwind CSS v4](https://www.google.com/search?q=https%3A%2F%2Ftailwindcss.com%2F)
 
 ---
 
 ## Overview & Key Features
 
-- **Today Workspace:** Live schedule cards where the active lecture expands in real time, paired with an Attendance summary card, Up-Coming Exams countdown, and campus Events.
-- **Attendance Analytics & Simulator:** Standing ring gauge with `Live` vs. `ERP` data switching, up to 2 decimal places (`90.17%`), Total Days held/elapsed, interactive date-picker **Lecture Log**, **Subject-Wise** & **Attendance Progress** trend charts, and a per-subject **What-If Simulator**.
-- **Schedule (Weekly Timetable):** Monday–Sunday Day card list and Week Grid views with room and full faculty name resolution.
-- **Profile & Campus Hub:** Student identity card, mentor contact, Exam **Results**, **Up-Coming Exams**, **Fees** ledger, **Academic** progress/assignments/e-content notes with authenticated file downloads, **Events & Notices**, and **Settings**.
+- **Clean Sign-In & Interactive Start Tour:** Fast login card with **Try Live Demo** and a 5-step interactive **Start Tour** modal (also accessible from the **More** tab) sharing a single zero-PII demo dataset, plus a **Privacy & Legal** sheet.
+- **Today Workspace:** Live schedule cards where the active lecture expands in real time with **Marked Present / Absent / Unmarked** status, paired with an Attendance overview card, full-height desktop **Up-Coming Exams** countdown, smart empty states, and campus Events.
+- **Attendance Analytics & Simulator:** Standing ring gauge with `Live` vs. `ERP` data switching, up to 2 decimal places, Total Days held/elapsed, **Subject-Wise** & **Attendance Progress** trend charts, and a per-subject **What-If Simulator** with sticky live delta strip.
+- **Schedule & Integrated Lecture Log:** Single-row Monday–Sunday Day timeline and Week Grid views with a centered pop-out **Select Date** calendar to inspect any date's attendance log on the timeline, plus a **Safe to Bunk** impact planner showing exact subject-wise and total attendance drops.
+- **Results, Fees & Academic Hub:** Student identity card, mentor contact, **Results** (left-ring **Obtained + SGPA** summary, **Semester SPI / CPI Trend**, and **Provisional Final Result**), **Up-Coming Exams**, **Fees** ledger, **Academic** (**Syllabus** & **Assignments** with search and clear Assigned/Due date chips), **Events & Notices**, and **Settings** (including single-tap full **Sync Now**).
 - **Airy Light + Liquid Glass UI:** Translucent surfaces, Light / Dark / System themes, mobile horizontal swipe & touch dock scrubbing, desktop keyboard shortcuts (`>= 1024px`), and IndexedDB offline caching.
 
 ---
@@ -23,7 +24,7 @@
 
 | Mobile Today | Desktop Today | Attendance Analytics |
 | :---: | :---: | :---: |
-| ![Mobile Today](docs/screenshots/mobile-today.png) | ![Desktop Today](docs/screenshots/desktop-today.png) | ![Attendance Analytics](docs/screenshots/attendance.png) |
+|  |  |  |
 
 ---
 
@@ -48,8 +49,8 @@
     │   ├── layout.tsx         # Fonts, metadata, theme boot script
     │   ├── manifest.ts        # Web App Manifest
     │   └── page.tsx           # Workspace entry
-    ├── components/            # UI views (Today, Attendance, Schedule, Exams, Hub, Charts, Logo)
-    ├── lib/                   # ERP client, AES-GCM cookie session, parsers, math, formatters, storage
+    ├── components/            # UI views (Today, Attendance, Schedule, Exams, Hub, TourModal, LegalPrivacySheet, Charts, Logo)
+    ├── lib/                   # ERP client, AES-GCM cookie session, parsers, demo-data, math, formatters, storage
     └── types/portal.ts        # Shared TypeScript interfaces
 ```
 
@@ -78,7 +79,7 @@ npm run start
 ### Vercel Deployment
 
 1. Push this repository to GitHub.
-2. Import the project in [Vercel](https://vercel.com).
+2. Import the project in [Vercel](https://www.google.com/search?q=https%3A%2F%2Fvercel.com).
 3. Add the `SESSION_SECRET` environment variable (any random 32+ character hex string, e.g. from `openssl rand -hex 32`) so encrypted `HttpOnly` session cookies persist across serverless cold starts.
 4. Deploy (`vercel.json` is preconfigured for the `bom1` region).
 
@@ -86,12 +87,12 @@ npm run start
 
 ## Privacy & Disclaimer
 
-ERP credentials are sealed on the server using AES-256-GCM into a browser-scoped `HttpOnly` session cookie and forwarded strictly over HTTPS (`*.cgc.ac.in`) during live sync. No external database stores student passwords or academic records.
+ERP credentials are sealed on the server using AES-256-GCM into a browser-scoped `HttpOnly` session cookie and forwarded strictly over HTTPS (`*.cgc.ac.in`) during live sync. No external database stores student passwords or academic records, and logging out clears both the session cookie and local browser cache.
 
-This is an unofficial student-built dashboard for `student.cgc.ac.in`.
+This is an unofficial student-built read-only dashboard for `student.cgc.ac.in`.
 
 ---
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](https://www.google.com/search?q=LICENSE).

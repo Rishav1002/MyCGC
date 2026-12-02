@@ -1,21 +1,56 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { CalendarDays, Coffee, LayoutGrid, List, MapPin, User } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  CalendarClock,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Coffee,
+  LayoutGrid,
+  List,
+  MapPin,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
 import {
   buildFacultyDirectory,
   getNextRoutineSlot,
   normalizeLectureKind,
   resolveFacultyName,
   sanitizeFacultyName,
+  toLocalIsoDate,
 } from '@/lib/attendance-math';
-import { toTitleCase } from '@/lib/format';
-import type { PortalSnapshot, RoutineSlot } from '@/types/portal';
+import { formatDateDdMmYyyy, toTitleCase } from '@/lib/format';
+import type { PortalSnapshot, RoutineSlot, SubjectAttendance } from '@/types/portal';
 
 function formatMins24h(mins: number): string {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function formatDateHeading(iso: string): { dayName: string; shortDate: string; fullHeading: string } {
+  const d = new Date(`${iso}T12:00:00`);
+  const dayName = Number.isNaN(d.getTime())
+    ? 'Today'
+    : d.toLocaleDateString('en-US', { weekday: 'long' });
+  const parts = iso.split('-');
+  if (parts.length !== 3) return { dayName, shortDate: iso, fullHeading: dayName };
+  const [y, m, day] = parts;
+  const shortDate = `${day}/${m}/${y.slice(-2)}`;
+  return { dayName, shortDate, fullHeading: `${dayName} · ${shortDate}` };
+}
+
+function getIsoForWeekdayInCurrentWeek(targetDayIdx: number, todayIso: string): string {
+  const base = new Date(`${todayIso}T12:00:00`);
+  const currentMonOffset = (base.getDay() + 6) % 7; // Mon=0..Sun=6
+  const targetMonOffset = (targetDayIdx + 6) % 7;
+  const diff = targetMonOffset - currentMonOffset;
+  const next = new Date(base);
+  next.setDate(base.getDate() + diff);
+  return toLocalIsoDate(next);
 }
 
 const DAYS = [
@@ -30,23 +65,60 @@ const DAYS = [
 
 interface RoutineViewProps {
   snapshot: PortalSnapshot;
+  subjects?: SubjectAttendance[];
+  overallPresent?: number;
+  overallTotal?: number;
+  attendanceGoal?: number;
   isDark?: boolean;
+  onFetchSingleDate?: (dateIso: string) => Promise<void>;
 }
 
 /**
- * Schedule View:
- * Day selector (Mon to Sun) with today highlighted, time as primary axis,
- * and clean Week grid without type noise.
+ * Unified Schedule & Lecture Log View (Option 2 + Bunk A):
+ * - Full date heading (e.g. Thursday · 03/12/26) + single-row Mon–Sun pills
+ * - Pop-out centered calendar modal to inspect any date's attendance log on the timeline
+ * - Impact-only Safe to Bunk (Bunk A) drawer showing exact % drop per subject & overall
  */
-export function RoutineView({ snapshot }: RoutineViewProps) {
-  const todayDayIdx = useMemo(() => new Date().getDay(), []);
+export function RoutineView({
+  snapshot,
+  subjects = [],
+  overallPresent = 0,
+  overallTotal = 0,
+  attendanceGoal = 75,
+  onFetchSingleDate,
+}: RoutineViewProps) {
+  const todayIso = useMemo(() => toLocalIsoDate(), []);
+  const todayDayIdx = useMemo(() => new Date(`${todayIso}T12:00:00`).getDay(), [todayIso]);
 
-  const [selectedDay, setSelectedDay] = useState<number>(() => todayDayIdx);
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayIso);
   const [viewMode, setViewMode] = useState<'cards' | 'grid'>('cards');
+  const [showBunkPlanner, setShowBunkPlanner] = useState<boolean>(false);
+  const [calOpen, setCalOpen] = useState<boolean>(false);
+  const [fetchingSingle, setFetchingSingle] = useState<boolean>(false);
 
+  const [calYear, setCalYear] = useState<number>(() => Number(todayIso.slice(0, 4)) || 2026);
+  const [calMonth, setCalMonth] = useState<number>(() => (Number(todayIso.slice(5, 7)) || 1) - 1);
+
+  useEffect(() => {
+    if (!calOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [calOpen]);
+
+  const selectedDay = useMemo(() => {
+    const d = new Date(`${selectedDate}T12:00:00`);
+    return Number.isNaN(d.getTime()) ? todayDayIdx : d.getDay();
+  }, [selectedDate, todayDayIdx]);
+
+  const dateMeta = useMemo(() => formatDateHeading(selectedDate), [selectedDate]);
   const facultyDir = useMemo(() => buildFacultyDirectory(snapshot), [snapshot]);
 
-  // Backfill missing weeklyRoutine rooms from matching dailyRoutine or same-subject slots
   const resolveRoom = useMemo(() => {
     const exactMap = new Map<string, string>();
     const kindMap = new Map<string, string>();
@@ -79,10 +151,70 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
     return [...base].sort((a, b) => a.startMins - b.startMins);
   }, [snapshot.weeklyRoutine, selectedDay]);
 
+  // Match attendance logs for selectedDate onto the day's timeline slots
+  const daySlotStatuses = useMemo(() => {
+    const logs = snapshot.dateLogs[selectedDate] ?? [];
+    const used = new Set<number>();
+    const map = new Map<number, 'Present' | 'Absent'>();
+
+    daySlots.forEach((slot, idx) => {
+      const code = slot.subjectShort.trim().toUpperCase();
+      const kind = normalizeLectureKind(slot.lectureType);
+      let mIdx = logs.findIndex(
+        (l, li) =>
+          !used.has(li) &&
+          l.subjectShort.trim().toUpperCase() === code &&
+          normalizeLectureKind(l.lectureType) === kind,
+      );
+      if (mIdx === -1) {
+        mIdx = logs.findIndex(
+          (l, li) => !used.has(li) && l.subjectShort.trim().toUpperCase() === code,
+        );
+      }
+      if (mIdx >= 0) {
+        used.add(mIdx);
+        map.set(idx, logs[mIdx].status);
+      }
+    });
+
+    const extraLogs = logs.filter((_, li) => !used.has(li));
+    return { map, extraLogs, hasAnyLog: logs.length > 0 };
+  }, [snapshot.dateLogs, selectedDate, daySlots]);
+
   const { live, next } = useMemo(() => {
-    if (selectedDay !== todayDayIdx) return { live: null, next: null };
+    if (selectedDate !== todayIso) return { live: null, next: null };
     return getNextRoutineSlot(daySlots);
-  }, [daySlots, selectedDay, todayDayIdx]);
+  }, [daySlots, selectedDate, todayIso]);
+
+  // Bunk A: Impact-only Safe to Bunk Day Planner
+  const bunkPlan = useMemo(() => {
+    const subMap = new Map(subjects.map((s) => [s.shortCode.trim().toUpperCase(), s]));
+
+    const items = daySlots.map((slot) => {
+      const sub = subMap.get(slot.subjectShort.trim().toUpperCase());
+      if (!sub || sub.total === 0) {
+        return { slot, sub: null, safe: true, beforePct: 100, afterPct: 100, delta: 0 };
+      }
+      const beforePct = sub.portalPct;
+      const afterPct = (sub.present / (sub.total + 1)) * 100;
+      const delta = afterPct - beforePct;
+      const safe = afterPct >= attendanceGoal;
+      return { slot, sub, safe, beforePct, afterPct, delta };
+    });
+
+    const baseP =
+      overallTotal > 0 ? overallPresent : subjects.reduce((acc, s) => acc + s.present, 0);
+    const baseT =
+      overallTotal > 0 ? overallTotal : subjects.reduce((acc, s) => acc + s.total, 0);
+    const beforeTotalPct = baseT > 0 ? (baseP / baseT) * 100 : snapshot.overallPortalPct;
+    const afterTotalPct =
+      baseT > 0
+        ? (baseP / (baseT + daySlots.length)) * 100
+        : Math.max(0, beforeTotalPct - daySlots.length * 0.5);
+    const totalDelta = afterTotalPct - beforeTotalPct;
+
+    return { items, beforeTotalPct, afterTotalPct, totalDelta };
+  }, [daySlots, subjects, overallPresent, overallTotal, attendanceGoal, snapshot.overallPortalPct]);
 
   const timeBands = useMemo(() => {
     const map = new Map<string, number>();
@@ -92,28 +224,71 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
         map.set(slot.timeRange, slot.startMins);
       }
     }
-    return [...map.entries()]
-      .sort((a, b) => a[1] - b[1])
-      .map(([range]) => range);
+    return [...map.entries()].sort((a, b) => a[1] - b[1]).map(([range]) => range);
   }, [snapshot.weeklyRoutine]);
 
-  const selectedDayMeta = DAYS.find((d) => d.idx === selectedDay) ?? DAYS[0];
+  // Calendar grid cells for pop-out modal
+  const calendarMeta = useMemo(() => {
+    const first = new Date(calYear, calMonth, 1);
+    const monthLabel = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const startOffset = (first.getDay() + 6) % 7;
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const cells: Array<{ day: number; iso: string; hasLog: boolean } | null> = [];
+    for (let i = 0; i < startOffset; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const hasLog = (snapshot.dateLogs[iso]?.length ?? 0) > 0;
+      cells.push({ day: d, iso, hasLog });
+    }
+    return { monthLabel, cells };
+  }, [calYear, calMonth, snapshot.dateLogs]);
+
+  const selectDateAndSync = (iso: string) => {
+    setSelectedDate(iso);
+    setCalOpen(false);
+    if (viewMode === 'grid') setViewMode('cards');
+    if (iso <= todayIso && !(iso in snapshot.dateLogs) && onFetchSingleDate) {
+      setFetchingSingle(true);
+      void onFetchSingleDate(iso).finally(() => setFetchingSingle(false));
+    }
+  };
+
+  const openCalendarModal = () => {
+    const y = Number(selectedDate.slice(0, 4));
+    const m = Number(selectedDate.slice(5, 7)) - 1;
+    if (Number.isFinite(y) && Number.isFinite(m) && m >= 0 && m <= 11) {
+      setCalYear(y);
+      setCalMonth(m);
+    }
+    setCalOpen(true);
+  };
+
+  const shiftMonth = (delta: -1 | 1) => {
+    let m = calMonth + delta;
+    let y = calYear;
+    if (m < 0) {
+      m = 11;
+      y -= 1;
+    } else if (m > 11) {
+      m = 0;
+      y += 1;
+    }
+    setCalYear(y);
+    setCalMonth(m);
+  };
+
+  const isPastDate = selectedDate < todayIso;
+  const isFutureDate = selectedDate > todayIso;
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* Controls Bar */}
+      {/* Controls Card */}
       <div className="spine-card p-3.5 sm:p-4 space-y-3">
+        {/* Row 1: Full Date Heading (no lectures pill) + Day | Week grid */}
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0 flex items-center gap-2">
-            <h2 className="text-sm sm:text-base font-bold text-[var(--text-ink)] truncate">
-              {viewMode === 'grid' ? 'Weekly Schedule' : selectedDayMeta.full}
-            </h2>
-            {viewMode === 'cards' && (
-              <span className="rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)] tnum shrink-0">
-                {daySlots.length} {daySlots.length === 1 ? 'lecture' : 'lectures'}
-              </span>
-            )}
-          </div>
+          <h2 className="text-sm sm:text-base font-bold text-[var(--text-ink)] tnum truncate">
+            {viewMode === 'grid' ? 'Weekly Schedule' : dateMeta.fullHeading}
+          </h2>
 
           <div className="spine-segment shrink-0">
             <button
@@ -139,73 +314,167 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
           </div>
         </div>
 
-        {/* Cleanly proportioned Day Filter Pills (7-col compact grid on phones, compact flex pills on sm+) */}
-        <div className="grid grid-cols-7 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
+        {/* Row 2: Single-line Mon–Sun Day Filter Pills (No lecture counts) */}
+        <div className="grid grid-cols-7 gap-1 sm:gap-2">
           {DAYS.map((d) => {
-            const active = selectedDay === d.idx && viewMode === 'cards';
+            const weekDateIso = getIsoForWeekdayInCurrentWeek(d.idx, todayIso);
+            const active = selectedDate === weekDateIso && viewMode === 'cards';
             const isToday = d.idx === todayDayIdx;
-            const count = snapshot.weeklyRoutine.filter((s) => s.dayIndex === d.idx).length;
             return (
               <button
                 key={d.idx}
                 type="button"
                 onClick={() => {
-                  setSelectedDay(d.idx);
+                  setSelectedDate(weekDateIso);
                   if (viewMode === 'grid') setViewMode('cards');
                 }}
-                aria-label={`${d.full}, ${count} lectures`}
-                className={`relative min-h-[46px] sm:min-h-[38px] sm:w-auto sm:min-w-[84px] rounded-[14px] sm:rounded-full px-1 sm:px-3.5 py-1.5 sm:py-2 border transition-colors flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-0 ${
+                aria-label={d.full}
+                className={`min-h-[38px] sm:min-h-[36px] rounded-[14px] sm:rounded-full px-1 sm:px-3 py-1.5 border transition-colors inline-flex items-center justify-center gap-1 ${
                   active
-                    ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)] shadow-sm'
-                    : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
+                    ? 'bg-[var(--brand-spine)] text-[#101218] border-[var(--brand-spine)] shadow-sm font-bold'
+                    : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)] font-semibold'
                 }`}
               >
-                <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold leading-none">
-                  {isToday && (
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                        active ? 'bg-white' : 'bg-[var(--brand-spine)]'
-                      }`}
-                    />
-                  )}
-                  <span>{d.short}</span>
-                </span>
-                <span
-                  className={`sm:ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold leading-none tnum ${
-                    active
-                      ? 'bg-black/15 text-[#101218]'
-                      : 'bg-[var(--bg-paper)] text-[var(--text-mute)]'
-                  }`}
-                >
-                  {count}
-                </span>
+                {isToday && (
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                      active ? 'bg-[#101218]' : 'bg-[var(--brand-spine)]'
+                    }`}
+                  />
+                )}
+                <span className="text-[11px] sm:text-xs leading-none">{d.short}</span>
               </button>
             );
           })}
         </div>
+
+        {/* Row 3: Select Date (Pop-out Calendar) + Safe to Bunk */}
+        {viewMode === 'cards' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <button
+              type="button"
+              onClick={openCalendarModal}
+              className="spine-control !rounded-full px-3.5 py-1.5 text-xs font-bold text-[var(--brand-spine)] inline-flex items-center gap-1.5"
+            >
+              <Calendar className="h-3.5 w-3.5 shrink-0" />
+              <span>Select Date</span>
+            </button>
+
+            {bunkPlan.items.length > 0 && subjects.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowBunkPlanner((v) => !v)}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition-colors ${
+                  showBunkPlanner
+                    ? 'bg-[var(--brand-spine)] text-[#101218] border-[var(--brand-spine)]'
+                    : 'bg-[var(--bg-inset)] text-[var(--text-ink)] border-[var(--border-rule)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>Safe to Bunk</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Bunk A: Impact-Only Safe to Bunk Drawer */}
+        {showBunkPlanner && viewMode === 'cards' && bunkPlan.items.length > 0 && (
+          <div className="spine-inset border border-[var(--border-rule)] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[var(--text-ink)] tnum">
+                {dateMeta.fullHeading}
+              </span>
+              <span
+                className="rounded-full px-2.5 py-0.5 text-[11px] font-bold tnum"
+                style={{
+                  color:
+                    bunkPlan.afterTotalPct >= attendanceGoal
+                      ? 'var(--status-safe)'
+                      : 'var(--status-risk)',
+                  backgroundColor:
+                    bunkPlan.afterTotalPct >= attendanceGoal
+                      ? 'var(--status-safe-bg)'
+                      : 'var(--status-risk-bg)',
+                }}
+              >
+                Total: {bunkPlan.beforeTotalPct.toFixed(1)}% → {bunkPlan.afterTotalPct.toFixed(1)}% (
+                {bunkPlan.totalDelta.toFixed(1)}%)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {bunkPlan.items.map(({ slot, sub, safe, beforePct, afterPct, delta }, idx) => (
+                <div
+                  key={`${slot.subjectShort}-${slot.startMins}-${idx}`}
+                  className="rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-3 py-2.5 flex items-center justify-between gap-2 text-xs tnum"
+                >
+                  <span className="font-bold text-[var(--text-ink)] truncate">
+                    {slot.subjectShort}
+                  </span>
+                  {sub ? (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11px] text-[var(--text-mute)]">
+                        {beforePct.toFixed(1)}% → {afterPct.toFixed(1)}%
+                      </span>
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[10.5px] font-bold"
+                        style={{
+                          color: safe ? 'var(--status-safe)' : 'var(--status-risk)',
+                          backgroundColor: safe ? 'var(--status-safe-bg)' : 'var(--status-risk-bg)',
+                        }}
+                      >
+                        {delta.toFixed(1)}%
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-[var(--text-mute)]">—</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {viewMode === 'cards' ? (
-        daySlots.length === 0 ? (
-          <div className="spine-card p-8 text-center space-y-2">
+        daySlots.length === 0 && daySlotStatuses.extraLogs.length === 0 ? (
+          <div className="spine-card p-7 text-center space-y-3">
             <CalendarDays className="mx-auto h-7 w-7 text-[var(--text-mute)]" />
-            <div className="text-sm font-bold text-[var(--text-ink)]">
-              No lectures scheduled on {selectedDayMeta.full}
+            <div className="space-y-1">
+              <div className="text-sm font-bold text-[var(--text-ink)]">
+                No lectures on {dateMeta.fullHeading}
+              </div>
+              <p className="text-xs text-[var(--text-mute)]">
+                Select another day above or pick a date from the calendar.
+              </p>
             </div>
-            <p className="text-xs text-[var(--text-mute)]">
-              Select another day above or switch to Week grid.
-            </p>
+            {selectedDate <= todayIso && onFetchSingleDate && (
+              <button
+                type="button"
+                disabled={fetchingSingle}
+                onClick={async () => {
+                  setFetchingSingle(true);
+                  await onFetchSingleDate(selectedDate);
+                  setFetchingSingle(false);
+                }}
+                className="spine-control !rounded-full px-4 py-1.5 text-xs font-semibold text-[var(--brand-spine)] inline-flex items-center gap-1.5"
+              >
+                <CalendarClock className="h-3.5 w-3.5" />
+                <span>{fetchingSingle ? 'Checking ERP…' : 'Fetch date log'}</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-3">
             {daySlots.map((slot, idx) => {
               const isLive = live === slot;
               const isNext = next === slot;
-              const isLast = idx === daySlots.length - 1;
+              const isLast = idx === daySlots.length - 1 && daySlotStatuses.extraLogs.length === 0;
               const durationMins = Math.max(0, slot.endMins - slot.startMins);
+              const markedStatus = daySlotStatuses.map.get(idx);
 
-              const nextSlot = !isLast ? daySlots[idx + 1] : null;
+              const nextSlot = idx < daySlots.length - 1 ? daySlots[idx + 1] : null;
               const gapMins =
                 nextSlot && slot.endMins > 0 && nextSlot.startMins > 0
                   ? nextSlot.startMins - slot.endMins
@@ -214,7 +483,9 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
 
               const timeParts = slot.timeRange.split(/\s*(?:to|-|–)\s*/i);
               const startLabel =
-                slot.startMins > 0 ? formatMins24h(slot.startMins) : (timeParts[0] || slot.timeRange).trim();
+                slot.startMins > 0
+                  ? formatMins24h(slot.startMins)
+                  : (timeParts[0] || slot.timeRange).trim();
               const endLabel =
                 slot.endMins > 0 ? formatMins24h(slot.endMins) : (timeParts[1] || '').trim();
 
@@ -232,8 +503,7 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                   slot.subjectName,
                 ),
               );
-              const facultyDisplay =
-                resolvedFac && resolvedFac !== 'Faculty' ? resolvedFac : '';
+              const facultyDisplay = resolvedFac && resolvedFac !== 'Faculty' ? resolvedFac : '';
 
               return (
                 <div key={`${slot.dayIndex}-${slot.index}-${slot.timeRange}-${slot.subjectShort}`}>
@@ -268,22 +538,44 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                         isLive ? 'ring-1 ring-[#2D46C9]/80' : ''
                       }`}
                     >
-                      {/* Row 1: Short-code chip + Live/Up-next pill & duration */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                           <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[var(--bg-inset)] text-[var(--text-ink)] border border-[var(--border-rule)]">
                             {slot.subjectShort}
                           </span>
-                          {isLive && (
+                          {markedStatus ? (
+                            <span
+                              className="rounded-full px-2.5 py-0.5 text-[10.5px] font-bold"
+                              style={{
+                                color:
+                                  markedStatus === 'Present'
+                                    ? 'var(--status-safe)'
+                                    : 'var(--status-risk)',
+                                backgroundColor:
+                                  markedStatus === 'Present'
+                                    ? 'var(--status-safe-bg)'
+                                    : 'var(--status-risk-bg)',
+                              }}
+                            >
+                              {markedStatus}
+                            </span>
+                          ) : isLive ? (
                             <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#2D46C9] text-white">
                               Live
                             </span>
-                          )}
-                          {isNext && !isLive && (
+                          ) : isNext ? (
                             <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
                               Up next
                             </span>
-                          )}
+                          ) : isPastDate ? (
+                            <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium bg-[var(--bg-inset)] text-[var(--text-mute)]">
+                              Unmarked
+                            </span>
+                          ) : isFutureDate ? (
+                            <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium bg-[var(--bg-inset)] text-[var(--text-mute)]">
+                              Scheduled
+                            </span>
+                          ) : null}
                         </div>
                         {durationMins > 0 && (
                           <span className="tnum text-[11px] font-semibold text-[var(--text-mute)] shrink-0">
@@ -292,12 +584,10 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                         )}
                       </div>
 
-                      {/* Row 2: Unclipped Full Subject Name */}
                       <h3 className="font-display text-[15px] font-bold leading-snug text-[var(--text-ink)] break-words">
                         {subjectTitle}
                       </h3>
 
-                      {/* Row 3: Room & Full Faculty Footer */}
                       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11.5px] text-[var(--text-mute)]">
                         <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)] shrink-0">
                           <MapPin className="h-3.5 w-3.5 text-[var(--brand-spine)] shrink-0" />
@@ -313,7 +603,6 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                     </article>
                   </div>
 
-                  {/* Inline Break Pill (gap > 15 mins) */}
                   {hasBreakAfter && nextSlot && (
                     <div className="pl-[60px] sm:pl-[66px] pt-2.5">
                       <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] px-3 py-1 text-[11px] font-semibold text-[var(--text-mute)] tnum">
@@ -327,6 +616,64 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
                 </div>
               );
             })}
+
+            {/* Any extra logged lectures for selectedDate that were outside the weekly template */}
+            {daySlotStatuses.extraLogs.map((log, eIdx) => {
+              const fac = sanitizeFacultyName(
+                resolveFacultyName(log.subjectShort, log.facultyInitials || '', facultyDir),
+              );
+              return (
+                <div key={`extra-${log.index}-${eIdx}`} className="flex gap-3 items-stretch">
+                  <div className="w-[48px] sm:w-[54px] shrink-0 flex flex-col items-end pt-3 tnum">
+                    <span className="text-xs font-bold leading-none text-[var(--text-ink)]">
+                      {log.timeRange.split(/[-–]/)[0]?.trim() || 'Log'}
+                    </span>
+                  </div>
+                  <article className="spine-card flex-1 min-w-0 !rounded-[22px] p-3.5 sm:p-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[var(--bg-inset)] text-[var(--text-ink)] border border-[var(--border-rule)]">
+                        {log.subjectShort}
+                      </span>
+                      <span
+                        className="rounded-full px-2.5 py-0.5 text-[10.5px] font-bold"
+                        style={{
+                          color:
+                            log.status === 'Present' ? 'var(--status-safe)' : 'var(--status-risk)',
+                          backgroundColor:
+                            log.status === 'Present'
+                              ? 'var(--status-safe-bg)'
+                              : 'var(--status-risk-bg)',
+                        }}
+                      >
+                        {log.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11.5px] text-[var(--text-mute)] tnum">
+                      <span>{log.timeRange}</span>
+                      {fac && fac !== 'Faculty' && <span className="truncate">{fac}</span>}
+                    </div>
+                  </article>
+                </div>
+              );
+            })}
+
+            {isPastDate && !daySlotStatuses.hasAnyLog && onFetchSingleDate && (
+              <div className="spine-card p-3.5 flex items-center justify-between gap-3 text-xs text-[var(--text-mute)]">
+                <span>No attendance marks cached for {formatDateDdMmYyyy(selectedDate)}.</span>
+                <button
+                  type="button"
+                  disabled={fetchingSingle}
+                  onClick={async () => {
+                    setFetchingSingle(true);
+                    await onFetchSingleDate(selectedDate);
+                    setFetchingSingle(false);
+                  }}
+                  className="spine-control !rounded-full px-3 py-1 text-xs font-semibold text-[var(--brand-spine)] shrink-0"
+                >
+                  {fetchingSingle ? 'Fetching…' : 'Fetch log'}
+                </button>
+              </div>
+            )}
           </div>
         )
       ) : (
@@ -339,16 +686,12 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
             <table className="w-full min-w-[840px] border-separate border-spacing-2 text-left text-xs">
               <thead>
                 <tr>
-                  <th className="px-2 py-2 text-xs font-semibold text-[var(--text-mute)]">
-                    Time
-                  </th>
+                  <th className="px-2 py-2 text-xs font-semibold text-[var(--text-mute)]">Time</th>
                   {DAYS.map((d) => (
                     <th
                       key={d.idx}
                       className={`px-2 py-2 text-xs font-bold ${
-                        d.idx === todayDayIdx
-                          ? 'text-[var(--brand-spine)]'
-                          : 'text-[var(--text-ink)]'
+                        d.idx === todayDayIdx ? 'text-[var(--brand-spine)]' : 'text-[var(--text-ink)]'
                       }`}
                     >
                       {d.short}
@@ -407,6 +750,97 @@ export function RoutineView({ snapshot }: RoutineViewProps) {
               </tbody>
             </table>
           )}
+        </div>
+      )}
+
+      {/* Centered Pop-out Calendar Modal */}
+      {calOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Select date for schedule and lecture log"
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCalOpen(false);
+          }}
+        >
+          <div className="tour-modal-pop glass-popover w-full max-w-[340px] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => shiftMonth(-1)}
+                aria-label="Previous month"
+                className="w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink)]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="font-display text-sm font-bold text-[var(--text-ink)]">
+                {calendarMeta.monthLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => shiftMonth(1)}
+                aria-label="Next month"
+                className="w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink)]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-[10.5px] font-semibold text-[var(--text-mute)]">
+              <span>Mo</span>
+              <span>Tu</span>
+              <span>We</span>
+              <span>Th</span>
+              <span>Fr</span>
+              <span>Sa</span>
+              <span>Su</span>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-xs tnum">
+              {calendarMeta.cells.map((cell, idx) => {
+                if (!cell) return <span key={`empty-${idx}`} />;
+                const isSelected = cell.iso === selectedDate;
+                const isTodayCell = cell.iso === todayIso;
+                return (
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    onClick={() => selectDateAndSync(cell.iso)}
+                    className={`h-9 rounded-full flex flex-col items-center justify-center transition-colors ${
+                      isSelected
+                        ? 'bg-[var(--brand-spine)] text-[#101218] font-bold'
+                        : isTodayCell
+                          ? 'border border-[var(--brand-spine)] text-[var(--brand-spine)] font-bold'
+                          : 'text-[var(--text-ink)] hover:bg-[var(--bg-inset)]'
+                    }`}
+                  >
+                    <span>{cell.day}</span>
+                    {cell.hasLog && !isSelected && (
+                      <span className="w-1 h-1 rounded-full bg-[var(--brand-spine)] -mt-0.5" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border-rule)] text-xs">
+              <button
+                type="button"
+                onClick={() => selectDateAndSync(todayIso)}
+                className="font-bold text-[var(--brand-spine)] hover:underline"
+              >
+                Jump to Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalOpen(false)}
+                className="spine-control !rounded-full px-3.5 py-1.5 font-semibold text-[var(--text-ink)]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
