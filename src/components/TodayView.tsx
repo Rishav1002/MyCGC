@@ -92,8 +92,10 @@ export function TodayView({
     .filter((s) => s.portalPct < settings.attendanceGoal)
     .sort((a, b) => a.portalPct - b.portalPct);
 
-  const erpPct = snapshot.overallPortalPct;
   const hasCounts = historyComplete && logDaysCount > 0 && overallTotal > 0;
+  const erpPct = hasCounts
+    ? (overallPresent / overallTotal) * 100
+    : snapshot.overallPortalPct;
   const erpMissed = hasCounts ? Math.max(0, overallTotal - overallPresent) : 0;
   const todayIso = toLocalIsoDate();
   const examStats = computeExamStats(snapshot.exams);
