@@ -25,7 +25,7 @@ const syne = Syne({
 
 export const metadata: Metadata = {
   title: 'My CGC - Today',
-  description: 'A faster and cleaner UI built on top of the CGC University, Mohali ERP Portal.',
+  description: 'A faster and cleaner UI built on top of the CGC ERP Portal.',
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   CalendarPlus,
@@ -108,6 +108,10 @@ export function HubView({
   const [customGoalInput, setCustomGoalInput] = useState<string>(
     String(settings.attendanceGoal),
   );
+
+  useEffect(() => {
+    setCustomGoalInput(String(settings.attendanceGoal));
+  }, [settings.attendanceGoal]);
 
   const feeStats = useMemo(() => {
     const pending = snapshot.fees.filter((f) => f.status === 'pending');

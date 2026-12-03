@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Award, Clock, FileSpreadsheet, MapPin, TrendingUp } from 'lucide-react';
 import { computeExamStats } from '@/lib/attendance-math';
 import { formatDateDdMmYyyy } from '@/lib/format';
@@ -24,6 +24,12 @@ export function ExamsView({ snapshot, section, animateKey }: ExamsViewProps) {
   }, [snapshot.results, snapshot.identity.semester]);
 
   const [selectedSem, setSelectedSem] = useState<string>(() => semesters[0]);
+
+  useEffect(() => {
+    if (semesters.length > 0 && !semesters.includes(selectedSem)) {
+      setSelectedSem(semesters[0]);
+    }
+  }, [semesters, selectedSem]);
 
   const examTypesForSem = useMemo(() => {
     const matches = snapshot.results

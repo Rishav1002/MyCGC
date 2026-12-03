@@ -752,20 +752,4 @@ input[type='password']::-ms-clear {
   animation: tourCurveDraw 850ms var(--ease-ui) forwards;
 }
 
-/* Print optimization for Offline Exam Day Pass */
-@media print {
-  header.glass-topbar,
-  nav[aria-label='Primary navigation'],
-  .no-print {
-    display: none !important;
-  }
-  body {
-    background: #ffffff !important;
-    color: #0e1120 !important;
-  }
-  .exam-pass-print {
-    box-shadow: none !important;
-    border: 1.5px solid #1e293b !important;
-    break-inside: avoid;
-  }
-}
+

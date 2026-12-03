@@ -639,8 +639,8 @@ export async function POST(req: Request) {
     });
 
     const dateLogs: Record<string, LectureLogEntry[]> = {};
-    if (attParsed.todayLectures.length) dateLogs[attParsed.todayIso] = attParsed.todayLectures;
-    if (attParsed.yestIso && attParsed.yesterdayLectures.length) {
+    dateLogs[attParsed.todayIso] = attParsed.todayLectures;
+    if (attParsed.yestIso) {
       dateLogs[attParsed.yestIso] = attParsed.yesterdayLectures;
     }
 
@@ -660,7 +660,7 @@ export async function POST(req: Request) {
       academic: syncMode === 'full' && Boolean(validAcademicRes),
       subjectDetails:
         syncMode === 'full' &&
-        (detailTargets.length === 0 || settledDetailsCount === detailTargets.length),
+        (detailTargets.length === 0 || settledDetailsCount > 0),
       finalResults: syncMode === 'full' && Boolean(validFinalResultRes),
     };
 

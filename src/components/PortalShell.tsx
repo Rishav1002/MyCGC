@@ -507,7 +507,7 @@ export function PortalShell() {
             });
           } catch (fetchErr) {
             if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
-              throw new Error('CGC ERP took too long to respond. Cached data was kept — please try Sync Now again.');
+              throw new Error('Slow Internet Connection - tap Retry');
             }
             throw fetchErr;
           } finally {
@@ -642,15 +642,17 @@ export function PortalShell() {
         const remainingMissing = countMissingDates(accumulated, semesterStart, todayIso);
         const hasPartialModules = moduleStatus
           ? effectiveMode === 'full'
-            ? Object.values(moduleStatus).some((ok) => ok === false)
+            ? moduleStatus.chartData === false ||
+              moduleStatus.dailyRoutine === false ||
+              moduleStatus.weeklyRoutine === false ||
+              moduleStatus.profile === false ||
+              moduleStatus.academic === false
             : moduleStatus.chartData === false ||
               moduleStatus.dailyRoutine === false
           : false;
 
         if (!sessionDropped && (failedDateSet.size > 0 || remainingMissing > 0 || hasPartialModules)) {
-          setSyncBannerError(
-            'Slow connection interrupted part of the sync. Cached history was kept — tap Retry on a stable connection.',
-          );
+          setSyncBannerError('Slow Internet Connection - tap Retry');
         } else if (!sessionDropped) {
           setSyncToast('Synced');
           window.setTimeout(() => setSyncToast(null), 2600);
