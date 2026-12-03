@@ -2,12 +2,13 @@
 
 **A faster and cleaner UI built on top of the CGC ERP Portal.**
 
-[Next.js 15](https://www.google.com/search?q=https%3A%2F%2Fnextjs.org%2F)
-[React 19](https://www.google.com/search?q=https%3A%2F%2Freact.dev%2F)
-[TypeScript 5](https://www.google.com/search?q=https%3A%2F%2Fwww.typescriptlang.org%2F)
-[Tailwind CSS v4](https://www.google.com/search?q=https%3A%2F%2Ftailwindcss.com%2F)
-[CSS3](https://www.google.com/search?q=https%3A%2F%2Fdeveloper.mozilla.org%2Fen-US%2Fdocs%2FWeb%2FCSS)
-[Node.js](https://www.google.com/search?q=https%3A%2F%2Fnodejs.org%2F)
+[![Next.js 15](https://img.shields.io/badge/Next.js-15-000000?style=flat-square&logo=next.js)](https://nextjs.org/)
+
+[![React 19](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react)](https://react.dev/)
+
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
+
+[![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=flat-square&logo=tailwindcss)](https://tailwindcss.com/)
 
 ---
 
