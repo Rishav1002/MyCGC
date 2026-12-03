@@ -27,7 +27,6 @@ interface AttendanceViewProps {
   semesterStart: string;
   isDark?: boolean;
   animateKey?: number | string;
-  onFetchSingleDate?: (dateIso: string) => Promise<void>;
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   buildFacultyDirectory,
   computeExamStats,
   getNextRoutineSlot,
+  normalizeLectureKind,
   resolveFacultyName,
   sanitizeFacultyName,
   toLocalIsoDate,
@@ -117,9 +118,28 @@ export function TodayView({
     month: 'short',
   });
 
-  const todayMarkBySubject = new Map(
-    snapshot.todayLectures.map((l) => [l.subjectShort.toUpperCase(), l.status]),
-  );
+  // Sequential per-slot matching so duplicate subjects (e.g., 2 back-to-back lab slots) never overwrite each other
+  const todayMarkBySlotIdx = new Map<number, 'Present' | 'Absent'>();
+  const usedLogIndices = new Set<number>();
+  todayRoutine.forEach((slot, idx) => {
+    const code = slot.subjectShort.trim().toUpperCase();
+    const kind = normalizeLectureKind(slot.lectureType);
+    let matchIdx = snapshot.todayLectures.findIndex(
+      (l, li) =>
+        !usedLogIndices.has(li) &&
+        l.subjectShort.trim().toUpperCase() === code &&
+        normalizeLectureKind(l.lectureType) === kind,
+    );
+    if (matchIdx === -1) {
+      matchIdx = snapshot.todayLectures.findIndex(
+        (l, li) => !usedLogIndices.has(li) && l.subjectShort.trim().toUpperCase() === code,
+      );
+    }
+    if (matchIdx >= 0) {
+      usedLogIndices.add(matchIdx);
+      todayMarkBySlotIdx.set(idx, snapshot.todayLectures[matchIdx].status);
+    }
+  });
   const facultyDir = buildFacultyDirectory(snapshot);
 
   // Next Scheduled Day All Lectures Prep + Smart Empty State
@@ -329,7 +349,7 @@ export function TodayView({
                   const isNext = next === slot;
                   const isPast = slot.endMins <= nowMins;
                   const isLast = idx === todayRoutine.length - 1;
-                  const markedStatus = todayMarkBySubject.get(slot.subjectShort.toUpperCase());
+                  const markedStatus = todayMarkBySlotIdx.get(idx);
 
                   const minsRemaining = isRunning ? Math.max(1, slot.endMins - nowMins) : 0;
                   const progressPct = isRunning
@@ -646,7 +666,7 @@ export function TodayView({
                                       </span>
                                     ) : isPast ? (
                                       <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-mute)]">
-                                        Done
+                                        Unmarked
                                       </span>
                                     ) : (
                                       <span className="inline-block rounded-full px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-paper)] text-[var(--text-secondary)]">

@@ -1636,7 +1636,6 @@ export function PortalShell() {
               semesterStart={settings.semesterStart}
               isDark={isDarkTheme}
               animateKey={tabAnimKeys.attendance}
-              onFetchSingleDate={fetchSingleDateLog}
             />
           )}
 

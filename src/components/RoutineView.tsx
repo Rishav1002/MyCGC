@@ -279,6 +279,8 @@ export function RoutineView({
 
   const isPastDate = selectedDate < todayIso;
   const isFutureDate = selectedDate > todayIso;
+  const nowObj = new Date();
+  const nowMins = nowObj.getHours() * 60 + nowObj.getMinutes();
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -473,6 +475,8 @@ export function RoutineView({
               const isLast = idx === daySlots.length - 1 && daySlotStatuses.extraLogs.length === 0;
               const durationMins = Math.max(0, slot.endMins - slot.startMins);
               const markedStatus = daySlotStatuses.map.get(idx);
+              const isSlotEnded =
+                isPastDate || (selectedDate === todayIso && slot.endMins > 0 && slot.endMins <= nowMins);
 
               const nextSlot = idx < daySlots.length - 1 ? daySlots[idx + 1] : null;
               const gapMins =
@@ -560,14 +564,19 @@ export function RoutineView({
                               {markedStatus}
                             </span>
                           ) : isLive ? (
-                            <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#2D46C9] text-white">
-                              Live
-                            </span>
+                            <>
+                              <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#2D46C9] text-white">
+                                Live
+                              </span>
+                              <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium bg-[var(--bg-inset)] text-[var(--text-mute)]">
+                                Unmarked
+                              </span>
+                            </>
                           ) : isNext ? (
                             <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
                               Up next
                             </span>
-                          ) : isPastDate ? (
+                          ) : isSlotEnded ? (
                             <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium bg-[var(--bg-inset)] text-[var(--text-mute)]">
                               Unmarked
                             </span>
@@ -575,7 +584,11 @@ export function RoutineView({
                             <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium bg-[var(--bg-inset)] text-[var(--text-mute)]">
                               Scheduled
                             </span>
-                          ) : null}
+                          ) : (
+                            <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium bg-[var(--bg-inset)] text-[var(--text-secondary)]">
+                              Upcoming
+                            </span>
+                          )}
                         </div>
                         {durationMins > 0 && (
                           <span className="tnum text-[11px] font-semibold text-[var(--text-mute)] shrink-0">
