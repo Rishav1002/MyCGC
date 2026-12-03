@@ -1,21 +1,23 @@
 # My CGC
 
-**A faster and cleaner UI built on top of the CGC University, Mohali ERP Portal.**
+**A faster and cleaner UI built on top of the CGC ERP Portal.**
 
 [Next.js 15](https://www.google.com/search?q=https%3A%2F%2Fnextjs.org%2F)
 [React 19](https://www.google.com/search?q=https%3A%2F%2Freact.dev%2F)
-[TypeScript](https://www.google.com/search?q=https%3A%2F%2Fwww.typescriptlang.org%2F)
+[TypeScript 5](https://www.google.com/search?q=https%3A%2F%2Fwww.typescriptlang.org%2F)
 [Tailwind CSS v4](https://www.google.com/search?q=https%3A%2F%2Ftailwindcss.com%2F)
+[CSS3](https://www.google.com/search?q=https%3A%2F%2Fdeveloper.mozilla.org%2Fen-US%2Fdocs%2FWeb%2FCSS)
+[Node.js](https://www.google.com/search?q=https%3A%2F%2Fnodejs.org%2F)
 
 ---
 
 ## Overview & Key Features
 
-- **Clean Sign-In & Interactive Start Tour:** Fast login card with **Try Live Demo** and a 5-step interactive **Start Tour** modal (also accessible from the **More** tab) sharing a single zero-PII demo dataset, plus a **Privacy & Legal** sheet.
+- **Clean Sign-In & Interactive Start Tour:** Fast login card with **Try Live Demo** and a 6-step interactive **Start Tour** modal (Live Attendance, What If, Privacy, Date-Wise Log, Attendance Progress, and ERP Overview—also accessible from the **More** tab) sharing a single zero-PII demo dataset, plus a **Privacy & Legal** sheet.
 - **Today Workspace:** Live schedule cards where the active lecture expands in real time with **Marked Present / Absent / Unmarked** status, paired with an Attendance overview card, full-height desktop **Up-Coming Exams** countdown, smart empty states, and campus Events.
 - **Attendance Analytics & Simulator:** Standing ring gauge with `Live` vs. `ERP` data switching, up to 2 decimal places, Total Days held/elapsed, **Subject-Wise** & **Attendance Progress** trend charts, and a per-subject **What-If Simulator** with sticky live delta strip.
-- **Schedule & Integrated Lecture Log:** Single-row Monday–Sunday Day timeline and Week Grid views with a centered pop-out **Select Date** calendar to inspect any date's attendance log on the timeline, plus a **Safe to Bunk** impact planner showing exact subject-wise and total attendance drops.
-- **Results, Fees & Academic Hub:** Student identity card, mentor contact, **Results** (left-ring **Obtained + SGPA** summary, **Semester SPI / CPI Trend**, and **Provisional Final Result**), **Up-Coming Exams**, **Fees** ledger, **Academic** (**Syllabus** & **Assignments** with search and clear Assigned/Due date chips), **Events & Notices**, and **Settings** (including single-tap full **Sync Now**).
+- **Log (Schedule & Date-Wise Attendance):** Single-row Monday–Sunday Day timeline and Week Grid views with a centered pop-out **Select Date** calendar to inspect any date's attendance log directly on the timeline, plus an impact-only **Safe to Bunk** planner showing exact subject-wise and total attendance drops.
+- **Results, Fees & Academic Hub:** Student identity card, mentor contact, **Results** (left-ring **Obtained + SGPA** summary, **Semester SPI / CPI Trend**, and **Provisional Final Result**), **Up-Coming Exams**, **Fees** ledger, **Academic** (**Syllabus** & **Assignments** with search and Assigned/Due date chips), **Events & Notices**, **More** (**Sync Now**), and **Settings** (custom numeric **Attendance Target** + presets, theme, session verification, and **Privacy & Legal**).
 - **Airy Light + Liquid Glass UI:** Translucent surfaces, Light / Dark / System themes, mobile horizontal swipe & touch dock scrubbing, desktop keyboard shortcuts (`>= 1024px`), and IndexedDB offline caching.
 
 ---
@@ -24,13 +26,14 @@
 
 | Mobile Today | Desktop Today | Attendance Analytics |
 | :---: | :---: | :---: |
-|  |  |  |
+| ![Mobile Today](docs/screenshots/mobile-today.png) | ![Desktop Today](docs/screenshots/desktop-today.png) | ![Attendance Analytics](docs/screenshots/attendance.png) |
 
 ---
 
 ## Tech Stack & Project Structure
 
 - **Framework:** Next.js 15 (App Router, Route Handlers) & React 19
+- **Languages:** TypeScript 5, HTML5, CSS3
 - **Styling:** Tailwind CSS v4 + CSS custom properties (`src/app/globals.css`)
 - **ERP Integration:** Server-side `fetch` cookie jar + `cheerio` HTML parsers (`src/lib/erp/`)
 - **Client Cache:** `idb-keyval` (IndexedDB) + `localStorage` preferences (`src/lib/storage.ts`)
@@ -49,7 +52,7 @@
     │   ├── layout.tsx         # Fonts, metadata, theme boot script
     │   ├── manifest.ts        # Web App Manifest
     │   └── page.tsx           # Workspace entry
-    ├── components/            # UI views (Today, Attendance, Schedule, Exams, Hub, TourModal, LegalPrivacySheet, Charts, Logo)
+    ├── components/            # UI views (Today, Attendance, Routine/Log, Exams, Hub, TourModal, LegalPrivacySheet, Charts, Logo)
     ├── lib/                   # ERP client, AES-GCM cookie session, parsers, demo-data, math, formatters, storage
     └── types/portal.ts        # Shared TypeScript interfaces
 ```
