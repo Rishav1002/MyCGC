@@ -27,6 +27,7 @@ import {
   Trophy,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   formatDateDdMmYyyy,
@@ -64,6 +65,7 @@ export interface HubViewProps {
   isSyncing: boolean;
   syncToast: string | null;
   onSyncNow: () => void;
+  onFullSync?: () => void;
   verifyingPortal: boolean;
   verifyMessage: string | null;
   onVerifyPortal: () => void;
@@ -93,6 +95,7 @@ export function HubView({
   isSyncing,
   syncToast,
   onSyncNow,
+  onFullSync,
   verifyingPortal,
   verifyMessage,
   onVerifyPortal,
@@ -195,37 +198,73 @@ export function HubView({
       {/* MORE HUB */}
       {section === 'more' && (
         <div className="space-y-5">
-          {/* Responsive Sync with ERP Dark-Glass Card */}
-          <section className="glass-dark-card p-4 sm:p-6 text-white flex flex-col min-[360px]:flex-row min-[360px]:items-center justify-between gap-3 sm:gap-4">
-            <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm sm:text-base font-bold text-white">
-                  Sync with ERP
-                </h2>
-                <span className="rounded-full bg-white/10 border border-white/15 px-2 py-0.5 text-[11px] font-semibold tnum text-white/90">
-                  ID: {snapshot.identity.studentId}
-                </span>
+          {/* Responsive Sync with ERP Dark-Glass Card (Option 1: Full-tile buttons — Full Sync top/left, Quick Sync bottom/right) */}
+          <section className="glass-dark-card p-4 sm:p-5 text-white space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm sm:text-base font-bold text-white">
+                    Sync with ERP
+                  </h2>
+                  <span className="rounded-full bg-white/10 border border-white/15 px-2 py-0.5 text-[11px] font-semibold tnum text-white/90">
+                    ID: {snapshot.identity.studentId}
+                  </span>
+                </div>
+                <p className="text-xs text-[#9CA3B4] tnum truncate">
+                  Last synced {syncedDateTime}
+                </p>
               </div>
-              <p className="text-xs text-[#9CA3B4] tnum truncate">
-                Last synced {syncedDateTime}
-              </p>
+              {syncToast && !isSyncing && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#22C55E]/20 text-[#4ADE80] px-2.5 py-0.5 text-[11px] font-bold shrink-0">
+                  <Check className="h-3 w-3" />
+                  {syncToast}
+                </span>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={onSyncNow}
-              disabled={isSyncing}
-              className="w-full min-[360px]:w-auto min-h-[38px] rounded-full bg-[var(--brand-spine)] px-4 py-2 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 hover:opacity-90 disabled:opacity-60 transition-opacity shrink-0 shadow-[0_6px_18px_-4px_rgba(240,138,56,0.45)]"
-            >
-              {isSyncing ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-              ) : syncToast ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              <span>{isSyncing ? 'Syncing…' : syncToast ? 'Synced' : 'Sync now'}</span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {/* Full Sync (Top on mobile, Left on desktop) */}
+              <button
+                type="button"
+                onClick={onFullSync ?? onSyncNow}
+                disabled={isSyncing}
+                className="w-full rounded-2xl bg-white/[0.08] border border-white/15 text-white px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-white/[0.13] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">
+                    {isSyncing ? 'Syncing…' : 'Full Sync'}
+                  </div>
+                  <div className="text-[11px] text-[#9CA3B4] truncate">
+                    Refreshes all data from scratch
+                  </div>
+                </div>
+                <RefreshCw
+                  className={`h-4 w-4 text-[var(--brand-spine)] shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                />
+              </button>
+
+              {/* Quick Sync (Bottom on mobile, Right on desktop) */}
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={isSyncing}
+                className="w-full rounded-2xl bg-[var(--brand-spine)] text-[#101218] px-4 py-3 text-left flex items-center justify-between gap-3 hover:opacity-92 disabled:opacity-60 transition-opacity cursor-pointer shadow-[0_6px_18px_-4px_rgba(240,138,56,0.45)]"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold">
+                    {isSyncing ? 'Syncing…' : 'Quick Sync'}
+                  </div>
+                  <div className="text-[11px] font-medium opacity-85 truncate">
+                    Best for Attendance Check
+                  </div>
+                </div>
+                {isSyncing ? (
+                  <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
+                ) : (
+                  <Zap className="h-4 w-4 shrink-0" />
+                )}
+              </button>
+            </div>
           </section>
 
           {/* Balanced 2-2-2 Modules Grid (Titles Only) */}

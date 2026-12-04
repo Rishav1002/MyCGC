@@ -1674,7 +1674,8 @@ export function PortalShell() {
               onLogout={() => void handleLogout()}
               isSyncing={isSyncing}
               syncToast={syncToast}
-              onSyncNow={() => void syncWholePortal({ mode: 'full', forceRebuild: false })}
+              onSyncNow={() => void syncWholePortal({ mode: 'quick', forceRebuild: false })}
+              onFullSync={() => void syncWholePortal({ mode: 'full', forceRebuild: true })}
               verifyingPortal={verifyingPortal}
               verifyMessage={verifyMessage}
               onVerifyPortal={() => void handleVerifyPortal()}

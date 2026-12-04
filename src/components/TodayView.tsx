@@ -479,17 +479,16 @@ export function TodayView({
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-white/90">
                                       <span className="h-2 w-2 rounded-full bg-[#F08A38] animate-pulse shrink-0" />
-                                      Happening now · Break
+                                      Happening now
                                     </span>
                                     <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold tnum bg-[#F08A38]/25 text-[#F08A38] border border-[#F08A38]/40">
                                       {breakRemaining} min left
                                     </span>
                                   </div>
 
-                                  <div className="text-xs font-medium text-white/85 tnum">
-                                    Up next: <strong className="text-white">{subjectTitle}</strong>
-                                    {slot.room ? ` · ${slot.room}` : ''} at {startLabel}
-                                  </div>
+                                  <h3 className="font-display text-base sm:text-lg font-extrabold leading-snug text-white">
+                                    Break
+                                  </h3>
 
                                   <div className="h-1.5 w-full rounded-full overflow-hidden bg-white/15">
                                     <div
@@ -577,7 +576,7 @@ export function TodayView({
                                       >
                                         {markedStatus === 'Present' && <Check className="h-3 w-3" />}
                                         {markedStatus === 'Absent' && <X className="h-3 w-3" />}
-                                        {markedStatus ? `Marked ${markedStatus}` : 'Unmarked'}
+                                        {markedStatus || 'Unmarked'}
                                       </span>
                                       <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold tnum bg-white/20 text-white">
                                         {minsRemaining} min left
