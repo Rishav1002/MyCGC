@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   CalendarClock,
@@ -23,6 +23,7 @@ import {
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import { formatDateDdMmYyyy, toTitleCase } from '@/lib/format';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 import type { PortalSnapshot, RoutineSlot, SubjectAttendance } from '@/types/portal';
 
 function formatMins24h(mins: number): string {
@@ -98,18 +99,9 @@ export function RoutineView({
 
   const [calYear, setCalYear] = useState<number>(() => Number(todayIso.slice(0, 4)) || 2026);
   const [calMonth, setCalMonth] = useState<number>(() => (Number(todayIso.slice(5, 7)) || 1) - 1);
-
-  useEffect(() => {
-    if (!calOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setCalOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [calOpen]);
+  const calDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeCal = useCallback(() => setCalOpen(false), []);
+  useFocusTrap(calOpen, calDialogRef, closeCal);
 
   const selectedDay = useMemo(() => {
     const d = new Date(`${selectedDate}T12:00:00`);
@@ -777,7 +769,10 @@ export function RoutineView({
             if (e.target === e.currentTarget) setCalOpen(false);
           }}
         >
-          <div className="tour-modal-pop glass-popover w-full max-w-[340px] p-5 space-y-4">
+          <div
+            ref={calDialogRef}
+            className="tour-modal-pop glass-popover w-full max-w-[340px] max-h-[90dvh] overflow-y-auto p-5 space-y-4 glass-scrollbar"
+          >
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"

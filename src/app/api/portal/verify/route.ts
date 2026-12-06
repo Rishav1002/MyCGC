@@ -1,39 +1,115 @@
 import { NextResponse } from 'next/server';
-import { ErpError, fetchWithJar, loginToCgcPortal } from '@/lib/erp/client';
-import { NO_STORE_HEADERS, resolvePortalCredentials } from '@/lib/erp/session';
+import {
+  CookieJar,
+  ErpError,
+  fetchWithJar,
+  isErpAuthRedirect,
+} from '@/lib/erp/client';
+import {
+  attachSessionCookie,
+  clearSessionCookie,
+  NO_STORE_HEADERS,
+  readSessionFromRequest,
+} from '@/lib/erp/session';
+import { classifyErpError, logErpEvent } from '@/lib/erp/telemetry';
 import { parseDashboard } from '@/lib/erp/parsers';
 
+/**
+ * Fast cookie-only session check used on /login startup without re-hitting the upstream ERP.
+ */
+export async function GET(req: Request) {
+  const session = await readSessionFromRequest(req);
+  if (!session) {
+    return NextResponse.json(
+      { authenticated: false },
+      { status: 401, headers: NO_STORE_HEADERS },
+    );
+  }
+  return NextResponse.json(
+    { authenticated: true, studentId: session.studentId },
+    { headers: NO_STORE_HEADERS },
+  );
+}
+
+/**
+ * Live ERP session verification using the sealed HttpOnly session cookies (no re-login).
+ */
 export async function POST(req: Request) {
+  const startedAt = Date.now();
   try {
-    const body = (await req.json().catch(() => null)) as {
-      username?: unknown;
-      password?: unknown;
-    } | null;
-    const creds = resolvePortalCredentials(req, body);
-    if (!creds) {
-      return NextResponse.json(
+    const session = await readSessionFromRequest(req);
+    if (!session) {
+      logErpEvent({
+        route: '/api/portal/verify',
+        status: 401,
+        errorCode: 'AUTH_REDIRECT',
+        durationMs: Date.now() - startedAt,
+      });
+      const res = NextResponse.json(
         { error: 'Session expired. Please sign in again.' },
         { status: 401, headers: NO_STORE_HEADERS },
       );
+      await clearSessionCookie(res, req);
+      return res;
     }
 
-    const { jar, landingUrl } = await loginToCgcPortal(creds.username, creds.password);
-    const dashRes = await fetchWithJar(
-      jar,
-      landingUrl.includes('Dashboard') ? landingUrl : 'https://student.cgc.ac.in/Dashboard.aspx',
-    );
-    const dash = parseDashboard(dashRes.text);
+    const jar = CookieJar.fromSerialized(session.cookies);
+    const dashRes = await fetchWithJar(jar, 'https://student.cgc.ac.in/Dashboard.aspx', {
+      headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
+    });
 
-    return NextResponse.json(
+    if (isErpAuthRedirect(dashRes)) {
+      logErpEvent({
+        route: '/api/portal/verify',
+        status: 401,
+        errorCode: 'AUTH_REDIRECT',
+        durationMs: Date.now() - startedAt,
+      });
+      const res = NextResponse.json(
+        { error: 'Session expired. Please sign in again.' },
+        { status: 401, headers: NO_STORE_HEADERS },
+      );
+      await clearSessionCookie(res, req);
+      return res;
+    }
+
+    const dash = parseDashboard(dashRes.text);
+    if (dashRes.status === 200 && !dash.userName && dash.overallPortalPct === 0) {
+      logErpEvent({
+        route: '/api/portal/verify',
+        status: 200,
+        errorCode: 'PARSER_EMPTY',
+        emptyModule: 'dashboard',
+        durationMs: Date.now() - startedAt,
+      });
+    }
+    const out = NextResponse.json(
       {
         verified: true,
-        name: dash.userName || creds.username,
-        studentId: creds.username,
+        name: dash.userName || session.studentId,
+        studentId: session.studentId,
         checkedAt: new Date().toISOString(),
       },
       { headers: NO_STORE_HEADERS },
     );
+
+    if (jar.isDirty()) {
+      await attachSessionCookie(out, { ...session, cookies: jar.serialize() }, req);
+    }
+    logErpEvent({
+      route: '/api/portal/verify',
+      status: 200,
+      durationMs: Date.now() - startedAt,
+    });
+    return out;
   } catch (err) {
+    const status = err instanceof ErpError ? err.status : 500;
+    logErpEvent({
+      route: '/api/portal/verify',
+      status,
+      errorCode: classifyErpError(err),
+      durationMs: Date.now() - startedAt,
+    });
     if (err instanceof ErpError) {
       return NextResponse.json(
         { error: err.message },

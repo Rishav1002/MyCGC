@@ -161,6 +161,7 @@ export interface AssignmentItem {
   assignedDate: string;
   dueDate: string;
   status: 'Submitted' | 'Pending' | string;
+  marks?: string;
   downloadUrl?: string;
 }
 

@@ -54,20 +54,20 @@ export function ScrollRevealCard({ children, className = '' }: ScrollRevealCardP
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
-      setVisible(true);
-      return;
+      const raf = requestAnimationFrame(() => setVisible(true));
+      return () => cancelAnimationFrame(raf);
     }
 
     const rect = el.getBoundingClientRect();
     if (rect.top < window.innerHeight * 0.96) {
-      setVisible(true);
-      return;
+      const raf = requestAnimationFrame(() => setVisible(true));
+      return () => cancelAnimationFrame(raf);
     }
 
     const observer = getObserver();
     if (!observer) {
-      setVisible(true);
-      return;
+      const raf = requestAnimationFrame(() => setVisible(true));
+      return () => cancelAnimationFrame(raf);
     }
 
     callbackMap.set(el, () => setVisible(true));

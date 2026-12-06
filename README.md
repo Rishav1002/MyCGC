@@ -80,15 +80,15 @@ npm run start
 ### Vercel Deployment
 
 1. Push this repository to GitHub.
-2. Import the project in [Vercel](https://www.google.com/search?q=https%3A%2F%2Fvercel.com).
-3. Add the `SESSION_SECRET` environment variable (any random 32+ character hex string, e.g. from `openssl rand -hex 32`) so encrypted `HttpOnly` session cookies persist across serverless cold starts.
+2. Import the project in [Vercel](https://vercel.com).
+3. Add the `SESSION_SECRET` environment variable (any random 32+ character hex string, e.g. from `openssl rand -hex 32`) so `HKDF-SHA256`-derived AES-256-GCM keys and `HttpOnly` session cookies persist across serverless cold starts. Optionally configure `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for distributed rate limiting and revocable server-side ERP cookie sessions.
 4. Deploy (`vercel.json` is preconfigured for the `bom1` region).
 
 ---
 
 ## Privacy & Disclaimer
 
-ERP credentials are sealed on the server using AES-256-GCM into a browser-scoped `HttpOnly` session cookie and forwarded strictly over HTTPS (`*.cgc.ac.in`) during live sync. No external database stores student passwords or academic records, and logging out clears both the session cookie and local browser cache.
+Student passwords are never saved, logged, or sealed into cookies or browser storage. After signing in directly against `login.cgc.ac.in`, only the upstream ERP session cookies are sealed on the server with AES-256-GCM (`HKDF-SHA256` key derivation) inside a cookie-only `HttpOnly` session (or stored in Upstash Redis under a revocable 256-bit `sessionId` when configured) and forwarded strictly over HTTPS (`*.cgc.ac.in`) during live sync. No database stores student passwords or academic records, and logging out revokes the session cookie (and Redis key) and clears local browser caches.
 
 This is an unofficial student-built read-only dashboard for `student.cgc.ac.in`.
 
@@ -96,4 +96,4 @@ This is an unofficial student-built read-only dashboard for `student.cgc.ac.in`.
 
 ## License
 
-Released under the [MIT License](https://www.google.com/search?q=LICENSE).
+Released under the [MIT License](./LICENSE).

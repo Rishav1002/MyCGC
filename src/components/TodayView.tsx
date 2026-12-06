@@ -145,7 +145,8 @@ export function TodayView({
   // Next Scheduled Day All Lectures Prep + Smart Empty State
   const todayHoliday = snapshot.holidays.find((h) => {
     const dStr = formatDateDdMmYyyy(todayIso);
-    return h.date === dStr || h.date === todayIso;
+    const hNorm = formatDateDdMmYyyy(h.date);
+    return hNorm === dStr || h.date === dStr || h.date === todayIso;
   });
 
   const nextScheduledDay = (() => {
@@ -309,18 +310,18 @@ export function TodayView({
                 <CheckCircle2 className="mx-auto h-7 w-7" style={{ color: 'var(--status-safe)' }} />
                 <div className="space-y-1">
                   <div className="text-sm font-bold text-[var(--text-ink)]">
-                    {todayHoliday ? `Holiday · ${todayHoliday.title}` : 'No lectures today'}
+                    {todayHoliday ? `Holiday · ${todayHoliday.title}` : 'No Lectures for Today'}
                   </div>
                   <p className="text-xs text-[var(--text-mute)]">
                     {nextScheduledDay
-                      ? `Next class: ${nextScheduledDay.dayName} · ${nextScheduledDay.firstSlot.subjectShort} at ${
+                      ? `Next Lecture: ${nextScheduledDay.dayName} - ${nextScheduledDay.firstSlot.subjectShort} at ${
                           nextScheduledDay.firstSlot.startMins > 0
                             ? formatMins24h(nextScheduledDay.firstSlot.startMins)
                             : nextScheduledDay.firstSlot.timeRange
                         } (${nextScheduledDay.count} lectures)`
                       : upcomingExams[0]
-                        ? `Next exam: ${upcomingExams[0].subjectShort} on ${formatDateDdMmYyyy(upcomingExams[0].isoDate || upcomingExams[0].dateStr)}`
-                        : 'Your schedule is clear for today.'}
+                        ? `Next Exam: ${upcomingExams[0].subjectShort} on ${formatDateDdMmYyyy(upcomingExams[0].isoDate || upcomingExams[0].dateStr)}`
+                        : 'Your Schedule is clear for Today.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">

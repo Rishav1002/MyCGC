@@ -11,6 +11,7 @@ interface CountUpProps {
   trimDecimals?: boolean;
   suffix?: string;
   prefix?: string;
+  format?: (n: number) => string;
   className?: string;
 }
 
@@ -27,10 +28,14 @@ export function CountUp({
   trimDecimals = true,
   suffix = '',
   prefix = '',
+  format,
   className = '',
 }: CountUpProps) {
   const target = Number.isFinite(value) ? value : 0;
-  const [display, setDisplay] = useState<number>(() => (replayKey ? 0 : target));
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [display, setDisplay] = useState<number>(() => (replayKey && !reducedMotion ? 0 : target));
   const prevRef = useRef<number>(target);
   const prevReplayRef = useRef<number | string | undefined>(undefined);
 
@@ -38,25 +43,17 @@ export function CountUp({
     const hasReplayTrigger = Boolean(replayKey);
     const isReplay = hasReplayTrigger && prevReplayRef.current !== replayKey;
 
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
+    if (reducedMotion) {
       prevRef.current = target;
       prevReplayRef.current = replayKey;
-      setDisplay(target);
       return;
     }
 
     const startVal = isReplay ? 0 : prevRef.current;
     if (!isReplay && Math.abs(target - startVal) < 0.001) {
       prevRef.current = target;
-      setDisplay(target);
-      return;
-    }
-
-    if (isReplay) {
-      setDisplay(0);
+      const raf = requestAnimationFrame(() => setDisplay(target));
+      return () => cancelAnimationFrame(raf);
     }
 
     let rafId = 0;
@@ -83,16 +80,21 @@ export function CountUp({
       }
     };
 
-    rafId = requestAnimationFrame(tick);
+    rafId = requestAnimationFrame(() => {
+      if (isReplay) setDisplay(0);
+      tick(performance.now());
+    });
     return () => cancelAnimationFrame(rafId);
-  }, [target, duration, replayKey]);
+  }, [target, duration, replayKey, reducedMotion]);
 
-  const formatted =
-    decimals > 0
+  const shownValue = reducedMotion ? target : display;
+  const formatted = format
+    ? format(shownValue)
+    : decimals > 0
       ? trimDecimals
-        ? formatPct(display, decimals)
-        : display.toFixed(decimals)
-      : Math.round(display).toString();
+        ? formatPct(shownValue, decimals)
+        : shownValue.toFixed(decimals)
+      : Math.round(shownValue).toString();
 
   return (
     <span className={`tnum ${className}`}>

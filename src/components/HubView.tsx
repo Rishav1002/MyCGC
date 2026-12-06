@@ -1,50 +1,43 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
-  BookOpen,
-  CalendarPlus,
   Check,
-  Clock,
-  CheckCircle2,
+  ChevronDown,
   ChevronRight,
-  GraduationCap,
   LogOut,
-  Mail,
-  MapPin,
-  Megaphone,
-  Minus,
-  Monitor,
-  Moon,
-  Phone,
   PlayCircle,
-  Plus,
   RefreshCw,
-  Search,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sun,
-  Trophy,
-  Wallet,
-  X,
   Zap,
 } from 'lucide-react';
-import {
-  formatDateDdMmYyyy,
-  formatFeeType,
-  formatPct,
-  formatProgram,
-  formatSection,
-  formatSemester,
-  hasRealValue,
-} from '@/lib/format';
-import type {
-  NavPage,
-  PortalSnapshot,
-  SubjectSortOrder,
-  ThemeMode,
-  UserSettings,
-} from '@/types/portal';
+import { formatDateDdMmYyyy } from '@/lib/format';
+import { NAV_PAGE_META } from '@/lib/nav-config';
+import { useSyncProgress } from '@/hooks/useSyncProgress';
+import { DashboardSkeleton } from '@/components/Skeletons';
+import { SyncModeMenu } from '@/components/SyncSplitButton';
+import type { NavPage, PortalSnapshot, UserSettings } from '@/types/portal';
+
+const FeesPanel = dynamic(
+  () => import('@/components/hub/FeesPanel').then((m) => m.FeesPanel),
+  { loading: () => <DashboardSkeleton label="Loading fees…" /> },
+);
+const AcademicPanel = dynamic(
+  () => import('@/components/hub/AcademicPanel').then((m) => m.AcademicPanel),
+  { loading: () => <DashboardSkeleton label="Loading academic hub…" /> },
+);
+const EventsNoticesPanel = dynamic(
+  () => import('@/components/hub/EventsNoticesPanel').then((m) => m.EventsNoticesPanel),
+  { loading: () => <DashboardSkeleton label="Loading events & notices…" /> },
+);
+const ProfilePanel = dynamic(
+  () => import('@/components/hub/ProfilePanel').then((m) => m.ProfilePanel),
+  { loading: () => <DashboardSkeleton label="Loading profile…" /> },
+);
+const SettingsPanel = dynamic(
+  () => import('@/components/hub/SettingsPanel').then((m) => m.SettingsPanel),
+  { loading: () => <DashboardSkeleton label="Loading settings…" /> },
+);
 
 export type HubSection =
   | 'more'
@@ -63,6 +56,8 @@ export interface HubViewProps {
   onOpenLogin: () => void;
   onLogout: () => void;
   isSyncing: boolean;
+  syncStage?: string | null;
+  batchProgress?: { done: number; total: number } | null;
   syncToast: string | null;
   onSyncNow: () => void;
   onFullSync?: () => void;
@@ -72,17 +67,22 @@ export interface HubViewProps {
   onDownloadDocument?: (url: string, fallbackTitle: string) => void;
   onOpenTour?: () => void;
   onOpenPrivacy?: () => void;
+  animateKey?: number | string;
 }
 
-const EVENT_CATS = ['All', 'Notices', 'Placement', 'Workshop', 'Meeting', 'Sports'] as const;
-const GOAL_PRESETS = [75, 80, 85, 90];
+const HUB_MODULES = [
+  { id: 'marks' as NavPage, title: NAV_PAGE_META.marks.label, icon: NAV_PAGE_META.marks.icon },
+  { id: 'datesheet' as NavPage, title: NAV_PAGE_META.datesheet.label, icon: NAV_PAGE_META.datesheet.icon },
+  { id: 'fees' as NavPage, title: NAV_PAGE_META.fees.label, icon: NAV_PAGE_META.fees.icon },
+  { id: 'academic' as NavPage, title: NAV_PAGE_META.academic.label, icon: NAV_PAGE_META.academic.icon },
+  { id: 'events' as NavPage, title: NAV_PAGE_META.events.label, icon: NAV_PAGE_META.events.icon },
+  { id: 'settings' as NavPage, title: NAV_PAGE_META.settings.label, icon: NAV_PAGE_META.settings.icon },
+] as const;
 
 /**
  * More Hub & Secondary Modules:
- * - "more": Sync with ERP card + balanced 2-2-2 modules grid (titles only) + Log out card
- * - "profile": Full-width identity tiles (zero roll truncation) + Mentor + Details
- * - "settings": "Attendance Target" dialer + 4 presets + System/Dark/Light theme
- * - "academic": Syllabus, Assignments, Notes (clean short subject filters, zero broken downloads)
+ * - "more": Sync with ERP card + balanced 2-2-2 modules grid + Log out card
+ * - Sub-panels lazy-loaded via next/dynamic for smaller initial bundle
  */
 export function HubView({
   snapshot,
@@ -93,6 +93,8 @@ export function HubView({
   onOpenLogin,
   onLogout,
   isSyncing,
+  syncStage,
+  batchProgress,
   syncToast,
   onSyncNow,
   onFullSync,
@@ -101,82 +103,41 @@ export function HubView({
   onVerifyPortal,
   onOpenTour,
   onOpenPrivacy,
+  animateKey,
 }: HubViewProps) {
-  const [feeTab, setFeeTab] = useState<'pending' | 'paid'>('pending');
-  const [acadTab, setAcadTab] = useState<'syllabus' | 'assignments'>('syllabus');
-  const [acadSearch, setAcadSearch] = useState<string>('');
-  const [acadSearchOpen, setAcadSearchOpen] = useState<boolean>(false);
-  const [eventCat, setEventCat] = useState<string>('All');
-  const [profileTab, setProfileTab] = useState<'academic' | 'personal' | 'contact'>('academic');
-  const [customGoalInput, setCustomGoalInput] = useState<string>(
-    String(settings.attendanceGoal),
-  );
+  const [syncMenuOpen, setSyncMenuOpen] = useState(false);
+  const syncCardWrapRef = useRef<HTMLDivElement | null>(null);
+  const { hasBatch, syncProgress } = useSyncProgress(isSyncing, batchProgress, {
+    basePct: 16,
+  });
 
   useEffect(() => {
-    setCustomGoalInput(String(settings.attendanceGoal));
-  }, [settings.attendanceGoal]);
+    if (!syncMenuOpen) return;
 
-  const feeStats = useMemo(() => {
-    const pending = snapshot.fees.filter((f) => f.status === 'pending');
-    const paid = snapshot.fees.filter((f) => f.status === 'paid');
-    const pendingSum = pending.reduce((acc, f) => acc + f.amount, 0);
-    const paidSum = paid.reduce((acc, f) => acc + f.amount, 0);
-    const total = pendingSum + paidSum;
-    const paidPct = total > 0 ? (paidSum / total) * 100 : 100;
-    return { pending, paid, pendingSum, paidSum, total, paidPct };
-  }, [snapshot.fees]);
-
-  const assignmentList = useMemo(() => {
-    const raw = snapshot.academic.assignments ?? [];
-    const seen = new Set<string>();
-    return raw.filter((asg) => {
-      const key = `${asg.subjectShort}|${asg.title}|${asg.dueDate}`.trim().toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [snapshot.academic.assignments]);
-  const assignmentTotals = useMemo(() => {
-    if (assignmentList.length > 0) {
-      const submitted = assignmentList.filter((a) => a.status === 'Submitted').length;
-      return { submitted, total: assignmentList.length };
-    }
-    return {
-      submitted: snapshot.academic.submittedAssignments,
-      total: snapshot.academic.totalAssignments,
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (target && syncCardWrapRef.current?.contains(target)) return;
+      setSyncMenuOpen(false);
     };
-  }, [
-    assignmentList,
-    snapshot.academic.submittedAssignments,
-    snapshot.academic.totalAssignments,
-  ]);
 
-  const filteredEvents = useMemo(() => {
-    if (eventCat === 'All') return snapshot.events;
-    return snapshot.events.filter((e) => e.category === eventCat);
-  }, [snapshot.events, eventCat]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSyncMenuOpen(false);
+      }
+    };
 
-  const profileRows = useMemo(() => {
-    const rawMap =
-      profileTab === 'academic'
-        ? snapshot.profile.academic
-        : profileTab === 'personal'
-          ? snapshot.profile.personal
-          : snapshot.profile.contact;
-    return Object.entries(rawMap).filter(([, val]) => {
-      if (!hasRealValue(val)) return false;
-      if (/^offline$/i.test(val.trim())) return false;
-      if (/\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}/.test(val)) return false;
-      return true;
-    });
-  }, [snapshot.profile, profileTab]);
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [syncMenuOpen]);
 
-  const initials = snapshot.identity.name
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase())
-    .join('');
+  const effectiveSyncMenuOpen = syncMenuOpen && !isSyncing;
 
   const syncedDateTime = useMemo(() => {
     const d = new Date(snapshot.syncedAt);
@@ -187,98 +148,136 @@ export function HubView({
     })}`;
   }, [snapshot.syncedAt]);
 
-  const setGoalPct = (val: number) => {
-    const clamped = Math.min(100, Math.max(30, Math.round(val)));
-    setCustomGoalInput(String(clamped));
-    onUpdateSettings({ attendanceGoal: clamped });
-  };
-
   return (
     <div className="space-y-5">
-      {/* MORE HUB */}
       {section === 'more' && (
         <div className="space-y-5">
-          {/* Responsive Sync with ERP Dark-Glass Card (Option 1: Full-tile buttons — Full Sync top/left, Quick Sync bottom/right) */}
-          <section className="glass-dark-card p-4 sm:p-5 text-white space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm sm:text-base font-bold text-white">
-                    Sync with ERP
-                  </h2>
-                  <span className="rounded-full bg-white/10 border border-white/15 px-2 py-0.5 text-[11px] font-semibold tnum text-white/90">
-                    ID: {snapshot.identity.studentId}
-                  </span>
+          <div ref={syncCardWrapRef} className="relative">
+            <section className="glass-dark-card relative overflow-hidden p-4">
+              {isSyncing && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 z-0 pointer-events-none transition-[height] duration-300 ease-out motion-reduce:transition-none"
+                  style={{
+                    height: `${syncProgress}%`,
+                    background: 'rgba(240, 138, 56, 0.88)',
+                  }}
+                >
+                  <svg
+                    viewBox="0 0 240 16"
+                    preserveAspectRatio="none"
+                    className="wave-svg-a absolute -top-3 left-0 w-[200%] h-3.5"
+                  >
+                    <path
+                      d="M0,8 C30,1 60,15 90,8 C120,1 150,15 180,8 C210,1 225,12 240,8 L240,16 L0,16 Z"
+                      fill="rgba(240, 138, 56, 0.88)"
+                    />
+                  </svg>
+                  <svg
+                    viewBox="0 0 240 16"
+                    preserveAspectRatio="none"
+                    className="wave-svg-b absolute -top-2.5 left-0 w-[200%] h-3 opacity-60"
+                  >
+                    <path
+                      d="M0,8 C30,15 60,1 90,8 C120,15 150,1 180,8 C210,15 225,4 240,8 L240,16 L0,16 Z"
+                      fill="rgba(255, 255, 255, 0.35)"
+                    />
+                  </svg>
                 </div>
-                <p className="text-xs text-[#9CA3B4] tnum truncate">
-                  Last synced {syncedDateTime}
-                </p>
-              </div>
-              {syncToast && !isSyncing && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#22C55E]/20 text-[#4ADE80] px-2.5 py-0.5 text-[11px] font-bold shrink-0">
-                  <Check className="h-3 w-3" />
-                  {syncToast}
-                </span>
               )}
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* Full Sync (Top on mobile, Left on desktop) */}
-              <button
-                type="button"
-                onClick={onFullSync ?? onSyncNow}
-                disabled={isSyncing}
-                className="w-full rounded-2xl bg-white/[0.08] border border-white/15 text-white px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-white/[0.13] disabled:opacity-60 transition-colors cursor-pointer"
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-white">
-                    {isSyncing ? 'Syncing…' : 'Full Sync'}
+              <div className="relative z-10 flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-xs font-extrabold text-white tnum">
+                      {!isSyncing
+                        ? 'Sync with ERP'
+                        : hasBatch
+                          ? `Syncing · ${batchProgress!.done}/${batchProgress!.total}d`
+                          : 'Syncing ERP…'}
+                    </h2>
+                    {snapshot.identity.studentId && (
+                      <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold tnum bg-white/10 border border-white/15 text-white/90 shrink-0">
+                        ID: {snapshot.identity.studentId}
+                      </span>
+                    )}
+                    {syncToast && !isSyncing && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#22C55E]/20 text-[#4ADE80] px-2 py-0.5 text-[10.5px] font-bold shrink-0">
+                        <Check className="h-3 w-3" />
+                        {syncToast}
+                      </span>
+                    )}
                   </div>
-                  <div className="text-[11px] text-[#9CA3B4] truncate">
-                    Refreshes all data from scratch
-                  </div>
+                  <p
+                    className={`text-[11px] tnum mt-1 truncate ${
+                      isSyncing ? 'text-white/85 font-medium' : 'text-[#9AA3B8]'
+                    }`}
+                  >
+                    {isSyncing ? `${syncProgress}% complete` : `Last synced ${syncedDateTime}`}
+                  </p>
                 </div>
-                <RefreshCw
-                  className={`h-4 w-4 text-[var(--brand-spine)] shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
-                />
-              </button>
 
-              {/* Quick Sync (Bottom on mobile, Right on desktop) */}
-              <button
-                type="button"
-                onClick={onSyncNow}
-                disabled={isSyncing}
-                className="w-full rounded-2xl bg-[var(--brand-spine)] text-[#101218] px-4 py-3 text-left flex items-center justify-between gap-3 hover:opacity-92 disabled:opacity-60 transition-opacity cursor-pointer shadow-[0_6px_18px_-4px_rgba(240,138,56,0.45)]"
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold">
-                    {isSyncing ? 'Syncing…' : 'Quick Sync'}
-                  </div>
-                  <div className="text-[11px] font-medium opacity-85 truncate">
-                    Best for Attendance Check
-                  </div>
+                <div className="shrink-0">
+                  {isSyncing ? (
+                    <button
+                      type="button"
+                      disabled
+                      aria-label={syncStage || `Syncing ${syncProgress}%`}
+                      className="h-9 px-3.5 rounded-full inline-flex items-center gap-1.5 bg-[#10141E]/60 border border-white/20 text-white text-xs font-bold tnum"
+                    >
+                      <RefreshCw
+                        className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                      <span>{syncProgress}%</span>
+                    </button>
+                  ) : (
+                    <div className="rounded-full inline-flex items-stretch overflow-hidden bg-[var(--brand-spine)] text-[#101218] shadow-sm">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSyncMenuOpen(false);
+                          onSyncNow();
+                        }}
+                        aria-label="Quick Sync"
+                        className="h-9 pl-3.5 pr-2.5 inline-flex items-center gap-1.5 text-xs font-bold hover:opacity-90 transition-opacity motion-reduce:transition-none cursor-pointer"
+                      >
+                        <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Sync</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSyncMenuOpen((prev) => !prev)}
+                        aria-label="Sync options"
+                        aria-expanded={effectiveSyncMenuOpen}
+                        aria-haspopup="menu"
+                        className="h-9 px-2 border-l border-black/15 inline-flex items-center justify-center hover:opacity-90 transition-opacity motion-reduce:transition-none cursor-pointer"
+                      >
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform duration-150 motion-reduce:transition-none ${
+                            effectiveSyncMenuOpen ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </div>
+                  )}
                 </div>
-                {isSyncing ? (
-                  <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
-                ) : (
-                  <Zap className="h-4 w-4 shrink-0" />
-                )}
-              </button>
-            </div>
-          </section>
+              </div>
+            </section>
 
-          {/* Balanced 2-2-2 Modules Grid (Titles Only) */}
+            {effectiveSyncMenuOpen && (
+              <SyncModeMenu
+                onQuickSync={onSyncNow}
+                onFullSync={onFullSync ?? onSyncNow}
+                onClose={() => setSyncMenuOpen(false)}
+                className="right-0 top-[calc(100%+8px)]"
+              />
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {(
-              [
-                { id: 'marks' as NavPage, title: 'Results', icon: Trophy },
-                { id: 'datesheet' as NavPage, title: 'Up-Coming Exams', icon: GraduationCap },
-                { id: 'fees' as NavPage, title: 'Fees', icon: Wallet },
-                { id: 'academic' as NavPage, title: 'Academic', icon: BookOpen },
-                { id: 'events' as NavPage, title: 'Events & Notices', icon: Megaphone },
-                { id: 'settings' as NavPage, title: 'Settings', icon: SlidersHorizontal },
-              ] as const
-            ).map(({ id, title, icon: Icon }) => (
+            {HUB_MODULES.map(({ id, title, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
@@ -295,16 +294,13 @@ export function HubView({
                   >
                     <Icon className="h-5 w-5" />
                   </div>
-                  <div className="text-sm font-bold text-[var(--text-ink)] truncate">
-                    {title}
-                  </div>
+                  <div className="text-sm font-bold text-[var(--text-ink)] truncate">{title}</div>
                 </div>
                 <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-mute)]" />
               </button>
             ))}
           </div>
 
-          {/* App Tour Card */}
           {onOpenTour && (
             <section className="spine-card p-4 sm:p-5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -328,7 +324,6 @@ export function HubView({
             </section>
           )}
 
-          {/* Responsive Log Out Card */}
           <section className="spine-card p-4 sm:p-5 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-sm font-bold text-[var(--text-ink)]">Account Session</div>
@@ -349,840 +344,21 @@ export function HubView({
         </div>
       )}
 
-      {/* FEES */}
-      {section === 'fees' && (
-        <div className="space-y-4">
-          <div className="spine-card p-4 sm:p-6 space-y-3.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-xs text-[var(--text-mute)]">Pending balance</div>
-                <div
-                  className="text-2xl sm:text-3xl font-bold font-display tnum truncate"
-                  style={{
-                    color: feeStats.pendingSum > 0 ? 'var(--status-warn)' : 'var(--status-safe)',
-                  }}
-                >
-                  ₹{feeStats.pendingSum.toLocaleString('en-IN')}
-                </div>
-              </div>
-
-              <div className="spine-segment shrink-0 whitespace-nowrap">
-                <button
-                  type="button"
-                  onClick={() => setFeeTab('pending')}
-                  className={`spine-seg-btn !px-2.5 !py-1 !text-[11px] sm:!px-3.5 sm:!py-1.5 sm:!text-xs ${
-                    feeTab === 'pending' ? 'active' : ''
-                  }`}
-                >
-                  Pending ({feeStats.pending.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFeeTab('paid')}
-                  className={`spine-seg-btn !px-2.5 !py-1 !text-[11px] sm:!px-3.5 sm:!py-1.5 sm:!text-xs ${
-                    feeTab === 'paid' ? 'active' : ''
-                  }`}
-                >
-                  Paid ({feeStats.paid.length})
-                </button>
-              </div>
-            </div>
-
-            <div className="tnum text-xs text-[var(--text-secondary)]">
-              Paid ₹{feeStats.paidSum.toLocaleString('en-IN')} / ₹
-              {feeStats.total.toLocaleString('en-IN')} ({formatPct(feeStats.paidPct)}%)
-            </div>
-
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-inset)]">
-              <div
-                className="bar-fill h-full rounded-full"
-                style={{
-                  transform: `scaleX(${Math.max(0.03, feeStats.paidPct / 100)})`,
-                  backgroundColor: 'var(--status-safe-fill)',
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="spine-card overflow-hidden divide-y divide-[var(--border-rule)]">
-            {(feeTab === 'pending' ? feeStats.pending : feeStats.paid).length === 0 ? (
-              <div className="p-6 text-xs text-[var(--text-mute)]">
-                {feeTab === 'pending' ? 'No pending fee items.' : 'No paid fee receipts.'}
-              </div>
-            ) : (
-              (feeTab === 'pending' ? feeStats.pending : feeStats.paid).map((fee) => (
-                <div key={fee.id} className="p-4 sm:p-5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-[var(--text-ink)]">
-                      {formatFeeType(fee.feeType)}
-                    </div>
-                    <div className="mt-0.5 tnum text-xs text-[var(--text-mute)]">
-                      {fee.academicYear} {formatSemester(fee.semester)}
-                      {fee.receiptDate ? ` · Paid ${formatDateDdMmYyyy(fee.receiptDate)}` : ''}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0 space-y-1">
-                    <div className="tnum text-base font-bold text-[var(--text-ink)]">
-                      ₹{fee.amount.toLocaleString('en-IN')}
-                    </div>
-                    <span
-                      className="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
-                      style={{
-                        color: fee.status === 'pending' ? 'var(--status-warn)' : 'var(--status-safe)',
-                        backgroundColor:
-                          fee.status === 'pending'
-                            ? 'var(--status-warn-bg)'
-                            : 'var(--status-safe-bg)',
-                      }}
-                    >
-                      {fee.status === 'pending' ? 'Due' : 'Paid'}
-                    </span>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ACADEMIC */}
-      {section === 'academic' && (() => {
-        const q = acadSearch.trim().toLowerCase();
-        const filteredSubjects = q
-          ? snapshot.academic.subjects.filter(
-              (s) =>
-                s.fullName.toLowerCase().includes(q) ||
-                s.shortCode.toLowerCase().includes(q) ||
-                s.courseCode.toLowerCase().includes(q),
-            )
-          : snapshot.academic.subjects;
-        const filteredAssignments = q
-          ? assignmentList.filter(
-              (a) =>
-                a.title.toLowerCase().includes(q) ||
-                a.subjectShort.toLowerCase().includes(q) ||
-                a.status.toLowerCase().includes(q),
-            )
-          : assignmentList;
-
-        return (
-          <div className="space-y-4">
-            <div className="spine-card p-3.5 sm:p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2.5">
-                <div
-                  data-no-tab-swipe
-                  className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-inset)] border border-[var(--border-subtle)] p-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setAcadTab('syllabus')}
-                    className={`spine-seg-btn !px-3.5 !py-1.5 whitespace-nowrap !text-xs !font-bold ${
-                      acadTab === 'syllabus' ? 'active' : ''
-                    }`}
-                  >
-                    Syllabus
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAcadTab('assignments')}
-                    className={`spine-seg-btn !px-3.5 !py-1.5 whitespace-nowrap !text-xs !font-bold ${
-                      acadTab === 'assignments' ? 'active' : ''
-                    }`}
-                  >
-                    Assignments ({assignmentTotals.total})
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAcadSearchOpen((v) => {
-                      if (v) setAcadSearch('');
-                      return !v;
-                    });
-                  }}
-                  aria-label={acadSearchOpen ? 'Close search' : 'Search syllabus and assignments'}
-                  className={`spine-control h-9 w-9 !rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                    acadSearchOpen || acadSearch
-                      ? 'bg-[var(--brand-soft)] text-[var(--brand-spine)] border-[var(--brand-spine)]/40'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-ink)]'
-                  }`}
-                >
-                  {acadSearchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
-                </button>
-              </div>
-
-              {acadSearchOpen && (
-                <div className="spine-inset border border-[var(--border-rule)] flex items-center gap-2 px-3 py-2">
-                  <Search className="h-3.5 w-3.5 text-[var(--text-mute)] shrink-0" />
-                  <input
-                    type="text"
-                    value={acadSearch}
-                    onChange={(e) => setAcadSearch(e.target.value)}
-                    placeholder={
-                      acadTab === 'syllabus'
-                        ? 'Search subjects or course codes…'
-                        : 'Search assignments by subject or title…'
-                    }
-                    autoFocus
-                    aria-label="Search academic tab"
-                    className="w-full bg-transparent text-xs text-[var(--text-ink)] placeholder:text-[var(--text-mute)] focus:outline-none"
-                  />
-                  {acadSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setAcadSearch('')}
-                      aria-label="Clear search"
-                      className="text-[var(--text-mute)] hover:text-[var(--text-ink)]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {acadTab === 'syllabus' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {filteredSubjects.length === 0 ? (
-                  <div className="spine-card p-6 text-xs text-[var(--text-mute)] md:col-span-2 text-center">
-                    No matching subjects found.
-                  </div>
-                ) : (
-                  filteredSubjects.map((sub) => (
-                    <div key={sub.shortCode} className="spine-card p-4 sm:p-5 space-y-3">
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-bold text-[var(--text-ink)] break-words leading-snug">
-                            {sub.fullName}
-                          </div>
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[var(--bg-inset)] border border-[var(--border-rule)] text-[var(--text-secondary)]">
-                              {sub.shortCode}
-                            </span>
-                            <span className="tnum text-xs text-[var(--text-mute)]">
-                              {sub.courseCode}
-                            </span>
-                          </div>
-                        </div>
-                        <span className="tnum text-sm font-bold text-[var(--text-ink)] shrink-0">
-                          {sub.syllabusPct}%
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-inset)]">
-                        <div
-                          className="bar-fill h-full rounded-full"
-                          style={{
-                            transform: `scaleX(${Math.max(0.02, sub.syllabusPct / 100)})`,
-                            backgroundColor: 'var(--status-safe-fill)',
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {acadTab === 'assignments' && (
-              filteredAssignments.length === 0 ? (
-                <div className="spine-card p-6 text-xs text-[var(--text-mute)] text-center">
-                  {q ? 'No matching assignments found.' : 'No assignments listed.'}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {filteredAssignments.map((asg) => {
-                    const done = asg.status === 'Submitted';
-                    return (
-                      <div
-                        key={asg.id}
-                        className="spine-card p-4 sm:p-5 flex flex-col justify-between gap-3.5"
-                      >
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-ink)]">
-                              {asg.subjectShort}
-                            </span>
-                            <span
-                              className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
-                              style={{
-                                color: done ? 'var(--status-safe)' : 'var(--status-warn)',
-                                backgroundColor: done
-                                  ? 'var(--status-safe-bg)'
-                                  : 'var(--status-warn-bg)',
-                              }}
-                            >
-                              {asg.status}
-                            </span>
-                          </div>
-                          <h3 className="text-sm font-bold text-[var(--text-ink)] break-words leading-snug">
-                            {asg.title}
-                          </h3>
-                        </div>
-
-                        <div className="pt-3 border-t border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-2 text-[11.5px] tnum">
-                          <span className="inline-flex items-center gap-1.5 text-[var(--text-mute)]">
-                            <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
-                            <span>
-                              Assigned{' '}
-                              <strong className="text-[var(--text-ink)]">
-                                {asg.assignedDate ? formatDateDdMmYyyy(asg.assignedDate) : '—'}
-                              </strong>
-                            </span>
-                          </span>
-                          {asg.dueDate && (
-                            <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
-                              <Clock className="h-3 w-3 shrink-0" />
-                              <span>Due {formatDateDdMmYyyy(asg.dueDate)}</span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )
-            )}
-          </div>
-        );
-      })()}
-
-      {/* EVENTS & NOTICES */}
-      {section === 'events' && (
-        <div className="space-y-4">
-          <div
-            data-no-tab-swipe
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
-          >
-            {EVENT_CATS.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setEventCat(cat)}
-                className={`shrink-0 min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors ${
-                  eventCat === cat
-                    ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)]'
-                    : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
-                }`}
-              >
-                {cat === 'Notices' ? `Notices (${snapshot.notices.length})` : cat}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {eventCat !== 'Notices' && (
-              <div
-                className={`spine-card p-5 space-y-3 ${
-                  eventCat === 'All' ? 'lg:col-span-7' : 'lg:col-span-12'
-                }`}
-              >
-                <h3 className="text-sm font-bold text-[var(--text-ink)]">
-                  Events ({filteredEvents.length})
-                </h3>
-                {filteredEvents.length === 0 ? (
-                  <div className="text-xs text-[var(--text-mute)]">
-                    No {eventCat === 'All' ? '' : `${eventCat.toLowerCase()} `}events found.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-[var(--border-rule)]">
-                    {filteredEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-[var(--text-ink)]">
-                            {ev.title}
-                          </div>
-                          <div className="tnum text-xs text-[var(--text-mute)]">
-                            {formatDateDdMmYyyy(ev.fromDate)} {ev.startTime} to{' '}
-                            {formatDateDdMmYyyy(ev.toDate)} {ev.endTime}
-                          </div>
-                        </div>
-                        <span className="shrink-0 rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)]">
-                          {ev.category}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {(eventCat === 'All' || eventCat === 'Notices') && (
-              <div
-                className={`spine-card p-5 space-y-2.5 ${
-                  eventCat === 'Notices' ? 'lg:col-span-12' : 'lg:col-span-5'
-                }`}
-              >
-                <h3 className="text-sm font-bold text-[var(--text-ink)]">
-                  Notices ({snapshot.notices.length})
-                </h3>
-                {snapshot.notices.length === 0 ? (
-                  <div className="text-xs text-[var(--text-mute)]">No active circulars.</div>
-                ) : (
-                  <div className="divide-y divide-[var(--border-rule)]">
-                    {snapshot.notices.map((n) => (
-                      <div key={n.id} className="py-2.5 first:pt-0 last:pb-0 space-y-0.5">
-                        <div className="text-xs font-semibold text-[var(--text-ink)]">
-                          {n.title}
-                        </div>
-                        <div className="tnum text-[11px] text-[var(--text-mute)]">
-                          {formatDateDdMmYyyy(n.date)}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* PROFILE */}
-      {section === 'profile' && (
-        <div className="space-y-4">
-          <div className="spine-card p-5 sm:p-6 space-y-5">
-            {/* Header Row: Photo, Name, Program */}
-            <div className="flex items-center gap-4 min-w-0">
-              {snapshot.identity.photoDataUrl ? (
-                <div className="w-[72px] sm:w-[82px] aspect-[3/4] shrink-0 rounded-[18px] border border-[var(--border-rule)] bg-[var(--bg-inset)] overflow-hidden">
-                  <img
-                    src={snapshot.identity.photoDataUrl}
-                    alt={snapshot.identity.name}
-                    className="h-full w-full object-cover object-top"
-                  />
-                </div>
-              ) : (
-                <div className="flex w-[72px] sm:w-[82px] aspect-[3/4] shrink-0 items-center justify-center rounded-[18px] bg-[var(--brand-soft)] border border-[var(--border-rule)] text-2xl font-bold text-[var(--brand-spine)]">
-                  {initials || 'ST'}
-                </div>
-              )}
-
-              <div className="min-w-0 space-y-1">
-                <h2 className="text-xl font-bold text-[var(--text-ink)] break-words leading-tight">
-                  {snapshot.identity.name}
-                </h2>
-                <p className="text-xs font-medium text-[var(--text-secondary)] break-words">
-                  {formatProgram(snapshot.identity.program, true)}
-                </p>
-              </div>
-            </div>
-
-            {/* Full-Width Responsive Identity Tiles (Zero Truncation) */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-              <div className="spine-inset border border-[var(--border-rule)] px-3.5 py-2.5">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-mute)]">
-                  ID / GR No.
-                </div>
-                <div className="mt-1 text-xs font-bold tnum text-[var(--text-ink)] break-all">
-                  {snapshot.identity.studentId}
-                </div>
-              </div>
-              {hasRealValue(snapshot.identity.rollNo) && (
-                <div className="spine-inset border border-[var(--border-rule)] px-3.5 py-2.5">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-mute)]">
-                    Roll No.
-                  </div>
-                  <div className="mt-1 text-xs font-bold tnum text-[var(--text-ink)] break-all">
-                    {snapshot.identity.rollNo}
-                  </div>
-                </div>
-              )}
-              {formatSemester(snapshot.identity.semester) && (
-                <div className="spine-inset border border-[var(--border-rule)] px-3.5 py-2.5">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-mute)]">
-                    Semester
-                  </div>
-                  <div className="mt-1 text-xs font-bold tnum text-[var(--text-ink)]">
-                    {formatSemester(snapshot.identity.semester).replace(/^Sem\s+/i, '')}
-                  </div>
-                </div>
-              )}
-              {formatSection(snapshot.identity.classSection) && (
-                <div className="spine-inset border border-[var(--border-rule)] px-3.5 py-2.5">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-mute)]">
-                    Section
-                  </div>
-                  <div className="mt-1 text-xs font-bold tnum text-[var(--text-ink)]">
-                    {formatSection(snapshot.identity.classSection).replace(/^Sec\s+/i, '')}
-                  </div>
-                </div>
-              )}
-              {hasRealValue(snapshot.identity.cgpa) && (
-                <div
-                  className="rounded-[18px] border border-[var(--border-rule)] px-3.5 py-2.5"
-                  style={{ backgroundColor: 'var(--status-safe-bg)' }}
-                >
-                  <div
-                    className="text-[10px] font-semibold uppercase tracking-[0.06em]"
-                    style={{ color: 'var(--status-safe)' }}
-                  >
-                    CGPA
-                  </div>
-                  <div
-                    className="mt-1 text-xs font-bold tnum"
-                    style={{ color: 'var(--status-safe)' }}
-                  >
-                    {snapshot.identity.cgpa}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="spine-card p-5 lg:col-span-4 space-y-3">
-              <div className="text-xs font-semibold text-[var(--brand-spine)]">
-                Mentor
-              </div>
-              <div className="text-base font-bold text-[var(--text-ink)]">
-                {snapshot.mentor.name || 'Not assigned'}
-              </div>
-              {hasRealValue(snapshot.mentor.department) && (
-                <div className="text-xs text-[var(--text-secondary)]">
-                  {snapshot.mentor.department}
-                </div>
-              )}
-              <div className="pt-2 border-t border-[var(--border-rule)] space-y-2 text-xs text-[var(--text-mute)]">
-                {hasRealValue(snapshot.mentor.email) && (
-                  <div className="flex items-center gap-2 break-all">
-                    <Mail className="h-3.5 w-3.5 shrink-0" />
-                    <span>{snapshot.mentor.email}</span>
-                  </div>
-                )}
-                {hasRealValue(snapshot.mentor.contact) && (
-                  <div className="flex items-center gap-2 tnum">
-                    <Phone className="h-3.5 w-3.5 shrink-0" />
-                    <span>{snapshot.mentor.contact}</span>
-                  </div>
-                )}
-                {hasRealValue(snapshot.mentor.location) && (
-                  <div className="flex items-center gap-2">
-                    <MapPin className="h-3.5 w-3.5 shrink-0" />
-                    <span>{snapshot.mentor.location}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="spine-card p-5 lg:col-span-8 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[var(--text-ink)]">Details</h3>
-                <div
-                  data-no-tab-swipe
-                  className="spine-segment max-w-full overflow-x-auto no-scrollbar"
-                >
-                  {(['academic', 'personal', 'contact'] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setProfileTab(t)}
-                      className={`spine-seg-btn capitalize ${profileTab === t ? 'active' : ''}`}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="divide-y divide-[var(--border-rule)]">
-                {profileRows.map(([k, v]) => (
-                  <div
-                    key={k}
-                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs"
-                  >
-                    <span className="text-[var(--text-mute)]">{k}</span>
-                    <span className="font-semibold text-[var(--text-ink)] sm:text-right break-words tnum">
-                      {k === 'Semester'
-                        ? formatSemester(v)
-                        : k === 'Program / Stream'
-                          ? formatProgram(v)
-                          : k === 'Birth Date' || k === 'Date of Birth'
-                            ? formatDateDdMmYyyy(v)
-                            : v}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* SETTINGS */}
+      {section === 'fees' && <FeesPanel snapshot={snapshot} animateKey={animateKey} />}
+      {section === 'academic' && <AcademicPanel snapshot={snapshot} />}
+      {section === 'events' && <EventsNoticesPanel snapshot={snapshot} />}
+      {section === 'profile' && <ProfilePanel snapshot={snapshot} />}
       {section === 'settings' && (
-        <div className="spine-card p-5 sm:p-6 space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Attendance Target Custom Dialer + 4 Presets */}
-            <div className="spine-inset p-4 sm:p-5 border border-[var(--border-rule)] space-y-4 md:col-span-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-sm font-bold text-[var(--text-ink)]">
-                  Attendance Target
-                </div>
-
-                {/* Compact Stepper + Direct Input Pill (zero clipping on 3-digit 100%) */}
-                <div
-                  data-no-tab-swipe
-                  className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] border border-[var(--border-subtle)] p-1 shrink-0 whitespace-nowrap"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setGoalPct(settings.attendanceGoal - 1)}
-                    disabled={settings.attendanceGoal <= 30}
-                    aria-label="Decrease target percentage"
-                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors shrink-0"
-                  >
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-
-                  <label className="inline-flex items-center justify-center rounded-full bg-[var(--brand-soft)] min-w-[64px] px-3 py-1 cursor-text shrink-0 whitespace-nowrap">
-                    <input
-                      type="number"
-                      min={30}
-                      max={100}
-                      value={customGoalInput}
-                      onChange={(e) => {
-                        setCustomGoalInput(e.target.value);
-                        const n = Number(e.target.value);
-                        if (Number.isFinite(n) && n >= 30 && n <= 100) {
-                          onUpdateSettings({ attendanceGoal: Math.round(n) });
-                        }
-                      }}
-                      onBlur={() => setGoalPct(Number(customGoalInput) || settings.attendanceGoal)}
-                      aria-label="Custom goal percentage"
-                      className="goal-input w-[3.4ch] min-w-[36px] bg-transparent text-xs tnum font-extrabold text-[var(--brand-spine)] focus:outline-none text-center"
-                    />
-                    <span className="text-xs font-extrabold text-[var(--brand-spine)] shrink-0">%</span>
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={() => setGoalPct(settings.attendanceGoal + 1)}
-                    disabled={settings.attendanceGoal >= 100}
-                    aria-label="Increase target percentage"
-                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors shrink-0"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* 4 Quick Presets */}
-              <div className="grid grid-cols-4 gap-2">
-                {GOAL_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setGoalPct(preset)}
-                    className={`min-h-[40px] rounded-full text-xs font-bold tnum border transition-colors ${
-                      settings.attendanceGoal === preset
-                        ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)]'
-                        : 'bg-[var(--bg-paper)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
-                    }`}
-                  >
-                    {preset}%
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="spine-inset p-4 border border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-3">
-              <div className="text-sm font-bold text-[var(--text-ink)]">Theme</div>
-              <div
-                data-no-tab-swipe
-                className="spine-segment max-w-full overflow-x-auto no-scrollbar"
-              >
-                {(
-                  [
-                    { id: 'auto', label: 'System', icon: Monitor },
-                    { id: 'dark', label: 'Dark', icon: Moon },
-                    { id: 'light', label: 'Light', icon: Sun },
-                  ] as { id: ThemeMode; label: string; icon: typeof Sun }[]
-                ).map(({ id, label, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => onUpdateSettings({ theme: id })}
-                    className={`spine-seg-btn inline-flex items-center gap-1 ${
-                      settings.theme === id ? 'active' : ''
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="spine-inset p-4 border border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-3">
-              <div className="text-sm font-bold text-[var(--text-ink)]">Subject order</div>
-              <div
-                data-no-tab-swipe
-                className="spine-segment max-w-full overflow-x-auto no-scrollbar"
-              >
-                {(
-                  [
-                    { id: 'default', label: 'At risk' },
-                    { id: 'low-high', label: 'Low-high' },
-                    { id: 'high-low', label: 'High-low' },
-                  ] as { id: SubjectSortOrder; label: string }[]
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onUpdateSettings({ subjectSort: opt.id })}
-                    className={`spine-seg-btn ${settings.subjectSort === opt.id ? 'active' : ''}`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className="spine-inset p-4 border border-[var(--border-rule)] flex items-center justify-between gap-3 cursor-pointer">
-              <div className="text-sm font-bold text-[var(--text-ink)]">Today alerts</div>
-              <input
-                type="checkbox"
-                checked={settings.showFeeAlert}
-                onChange={(e) => onUpdateSettings({ showFeeAlert: e.target.checked })}
-                className="h-5 w-5 accent-[var(--brand-spine)] rounded"
-              />
-            </label>
-
-            <label className="spine-inset p-4 border border-[var(--border-rule)] flex items-center justify-between gap-3 cursor-pointer">
-              <div className="text-sm font-bold text-[var(--text-ink)]">
-                Auto-sync on open
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.autoRefreshOnOpen}
-                onChange={(e) =>
-                  onUpdateSettings({ autoRefreshOnOpen: e.target.checked })
-                }
-                className="h-5 w-5 accent-[var(--brand-spine)] rounded"
-              />
-            </label>
-
-            {/* Verify ERP Session Row */}
-            <div className="spine-inset p-4 border border-[var(--border-rule)] md:col-span-2 flex items-center justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                <div className="text-sm font-bold text-[var(--text-ink)]">
-                  Verify Session
-                </div>
-                {verifyMessage ? (
-                  <div
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold tnum"
-                    style={{ color: 'var(--status-safe)' }}
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span>{verifyMessage}</span>
-                  </div>
-                ) : (
-                  <div className="text-xs text-[var(--text-mute)]">
-                    Confirm live portal access with student.cgc.ac.in
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={onVerifyPortal}
-                disabled={verifyingPortal}
-                className="spine-control shrink-0 min-h-[38px] px-4 py-2 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-2"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 text-[var(--brand-spine)] ${verifyingPortal ? 'animate-spin' : ''}`}
-                />
-                <span>{verifyingPortal ? 'Verifying…' : 'Verify'}</span>
-              </button>
-            </div>
-
-            {/* Desktop Keyboard Shortcuts Reference (Shown only on laptop/desktop >= 1024px) */}
-            <div className="hidden lg:block spine-inset p-4 sm:p-5 border border-[var(--border-rule)] md:col-span-2 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-sm font-bold text-[var(--text-ink)]">
-                  Keyboard Shortcuts
-                </div>
-                <span className="rounded-full bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-mute)]">
-                  Desktop navigation
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
-                {[
-                  { keys: '1 – 5', label: 'Switch dock tabs' },
-                  { keys: '← / →', label: 'Previous / next tab' },
-                  { keys: 'R', label: 'Sync portal' },
-                  { keys: 'T', label: 'Cycle theme' },
-                  { keys: 'M', label: 'Results' },
-                  { keys: 'E', label: 'Up-Coming Exams' },
-                  { keys: 'A / F', label: 'Academic / Fees' },
-                  { keys: 'S / Esc', label: 'Settings / Back' },
-                ].map((item) => (
-                  <div
-                    key={item.keys}
-                    className="flex items-center justify-between gap-2 rounded-[14px] bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-3 py-2"
-                  >
-                    <span className="text-[var(--text-secondary)] truncate">
-                      {item.label}
-                    </span>
-                    <kbd className="shrink-0 rounded-md bg-[var(--bg-inset)] border border-[var(--border-rule)] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[var(--text-ink)]">
-                      {item.keys}
-                    </kbd>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {onOpenPrivacy && (
-            <div className="spine-inset p-4 border border-[var(--border-rule)] flex items-center justify-between gap-3">
-              <div className="min-w-0 space-y-0.5">
-                <div className="text-sm font-bold text-[var(--text-ink)]">
-                  Privacy &amp; Legal
-                </div>
-                <div className="text-xs text-[var(--text-mute)]">
-                  Zero-database encryption model &amp; unofficial companion notice
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenPrivacy}
-                className="spine-control shrink-0 min-h-[38px] px-4 py-2 text-xs font-semibold text-[var(--brand-spine)]"
-              >
-                View Details
-              </button>
-            </div>
-          )}
-
-          <div className="pt-4 border-t border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs text-[var(--text-mute)]">
-              <CheckCircle2 className="h-4 w-4" style={{ color: 'var(--status-safe)' }} />
-              Local device cache only
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenLogin}
-                className="spine-control !rounded-full px-4 py-2 text-xs font-semibold text-[var(--text-ink)] min-h-[38px]"
-              >
-                Switch account
-              </button>
-              <button
-                type="button"
-                onClick={onLogout}
-                className="rounded-full border border-[var(--border-rule)] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 min-h-[38px]"
-                style={{ color: 'var(--status-risk)', backgroundColor: 'var(--status-risk-bg)' }}
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Log out
-              </button>
-            </div>
-          </div>
-        </div>
+        <SettingsPanel
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onOpenLogin={onOpenLogin}
+          onLogout={onLogout}
+          verifyingPortal={verifyingPortal}
+          verifyMessage={verifyMessage}
+          onVerifyPortal={onVerifyPortal}
+          onOpenPrivacy={onOpenPrivacy}
+        />
       )}
     </div>
   );

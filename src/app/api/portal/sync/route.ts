@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
+  assertSafeCgcUrl,
+  CookieJar,
   ErpError,
   extractHiddenInputs,
   fetchWithJar,
@@ -8,10 +10,14 @@ import {
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
+  clearSessionCookie,
   NO_STORE_HEADERS,
-  resolvePortalCredentials,
-  sealCredentials,
+  readSessionFromRequest,
+  resolveExplicitLoginCredentials,
+  type PortalSessionData,
 } from '@/lib/erp/session';
+import { classifyErpError, logErpEvent } from '@/lib/erp/telemetry';
+import { checkRateLimit } from '@/lib/rate-limit';
 import {
   extractFacultyMapFromHtml,
   isValidAttendancePageHtml,
@@ -88,7 +94,18 @@ function okJsonRes<T extends { status: number; url: string; text: string }>(res:
   return !res.text.trim().startsWith('<') ? res : null;
 }
 
+async function expiredSessionResponse(req: Request): Promise<NextResponse> {
+  const res = NextResponse.json(
+    { error: 'Session expired. Please sign in again.' },
+    { status: 401, headers: NO_STORE_HEADERS },
+  );
+  await clearSessionCookie(res, req);
+  return res;
+}
+
 export async function POST(req: Request) {
+  const startedAt = Date.now();
+  let syncModeForLog: 'quick' | 'full' | undefined;
   try {
     const body = (await req.json().catch(() => null)) as {
       username?: unknown;
@@ -97,32 +114,103 @@ export async function POST(req: Request) {
       mode?: unknown;
     } | null;
 
-    const creds = resolvePortalCredentials(req, body);
-    if (!creds) {
-      return NextResponse.json(
-        { error: 'Authentication required. Please sign in.' },
-        { status: 401, headers: NO_STORE_HEADERS },
-      );
+    const explicitCreds = resolveExplicitLoginCredentials(body);
+    let existingSession: PortalSessionData | null = null;
+    let jar: CookieJar;
+    let landingUrl = `${BASE}/Dashboard.aspx`;
+    let studentId: string;
+    let rememberSession: boolean;
+
+    if (explicitCreds) {
+      const ip =
+        req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+        req.headers.get('x-real-ip')?.trim() ||
+        'local';
+      const loginRl = await checkRateLimit({
+        key: `login-cred:${ip}:${explicitCreds.username.toLowerCase()}`,
+        limit: 10,
+        windowSeconds: 900,
+      });
+      if (!loginRl.allowed) {
+        logErpEvent({
+          route: '/api/portal/sync',
+          syncMode: 'full',
+          status: 429,
+          errorCode: 'RATE_LIMITED',
+          durationMs: Date.now() - startedAt,
+        });
+        return NextResponse.json(
+          { error: 'Too many sign-in attempts. Please wait 15 minutes and try again.' },
+          {
+            status: 429,
+            headers: {
+              ...NO_STORE_HEADERS,
+              'Retry-After': String(loginRl.retryAfterSeconds),
+            },
+          },
+        );
+      }
+
+      const loginResult = await loginToCgcPortal(explicitCreds.username, explicitCreds.password);
+      jar = loginResult.jar;
+      landingUrl = loginResult.landingUrl;
+      studentId = explicitCreds.username;
+      rememberSession = body?.remember !== false;
+    } else {
+      existingSession = await readSessionFromRequest(req);
+      if (!existingSession) {
+        logErpEvent({
+          route: '/api/portal/sync',
+          status: 401,
+          errorCode: 'AUTH_REDIRECT',
+          durationMs: Date.now() - startedAt,
+        });
+        return expiredSessionResponse(req);
+      }
+      jar = CookieJar.fromSerialized(existingSession.cookies);
+      studentId = existingSession.studentId;
+      rememberSession = existingSession.remember;
     }
 
-    const { username, password } = creds;
-    const explicitLogin =
-      typeof body?.username === 'string' &&
-      body.username.trim().length > 0 &&
-      typeof body?.password === 'string' &&
-      body.password.length > 0;
+    const explicitLogin = Boolean(explicitCreds);
     const syncMode: 'quick' | 'full' = !explicitLogin && body?.mode === 'quick' ? 'quick' : 'full';
-    const rememberSession = body?.remember !== false;
+    syncModeForLog = syncMode;
 
-    const { jar, landingUrl } = await loginToCgcPortal(username, password);
-    const dashRes = await fetchWithJar(jar, landingUrl.includes('Dashboard') ? landingUrl : `${BASE}/Dashboard.aspx`, {
-      headers: { Referer: 'https://login.cgc.ac.in/' },
-    });
+    const dashRes = await fetchWithJar(
+      jar,
+      landingUrl.includes('Dashboard') ? landingUrl : `${BASE}/Dashboard.aspx`,
+      { headers: { Referer: explicitLogin ? 'https://login.cgc.ac.in/' : `${BASE}/Dashboard.aspx` } },
+    );
     if (isErpAuthRedirect(dashRes)) {
+      if (!explicitLogin) {
+        logErpEvent({
+          route: '/api/portal/sync',
+          syncMode,
+          status: 401,
+          errorCode: 'AUTH_REDIRECT',
+          durationMs: Date.now() - startedAt,
+        });
+        return expiredSessionResponse(req);
+      }
       throw new ErpError('CGC ERP dashboard did not load cleanly. Please retry.', 502);
     }
 
     const dash = parseDashboard(dashRes.text);
+    if (
+      dashRes.status === 200 &&
+      !dash.userName &&
+      dash.overallPortalPct === 0 &&
+      dash.events.length === 0
+    ) {
+      logErpEvent({
+        route: '/api/portal/sync',
+        syncMode,
+        status: 200,
+        errorCode: 'PARSER_EMPTY',
+        emptyModule: 'dashboard',
+        durationMs: Date.now() - startedAt,
+      });
+    }
     const istNow = getIstNowParts();
     const todayIso = istNow.isoDate;
 
@@ -220,7 +308,30 @@ export async function POST(req: Request) {
     const modMap = new Map<string, FetchResult>(settledModules.map((m) => [m.key, m.res]));
 
     const attRes = modMap.get('att') ?? null;
-    if (!attRes || isErpAuthRedirect(attRes) || !isValidAttendancePageHtml(attRes.text)) {
+    if (!attRes || isErpAuthRedirect(attRes)) {
+      if (!explicitLogin && (!attRes || isErpAuthRedirect(attRes))) {
+        logErpEvent({
+          route: '/api/portal/sync',
+          syncMode,
+          status: 401,
+          errorCode: 'AUTH_REDIRECT',
+          durationMs: Date.now() - startedAt,
+        });
+        return expiredSessionResponse(req);
+      }
+      throw new ErpError('CGC ERP attendance page could not be verified. Please retry.', 502);
+    }
+    if (!isValidAttendancePageHtml(attRes.text)) {
+      if (attRes.status === 200) {
+        logErpEvent({
+          route: '/api/portal/sync',
+          syncMode,
+          status: 200,
+          errorCode: 'PARSER_EMPTY',
+          emptyModule: 'attendance',
+          durationMs: Date.now() - startedAt,
+        });
+      }
       throw new ErpError('CGC ERP attendance page could not be verified. Please retry.', 502);
     }
     const spiRes = modMap.get('spi') ?? null;
@@ -274,24 +385,31 @@ export async function POST(req: Request) {
 
     // Fetch student photo only on explicit login / full sync if not embedded inline
     let photoDataUrl = dash.profileBase64Img;
-    const photoPromise =
-      syncMode === 'full' && !photoDataUrl && dash.headerAvatarSrc
-        ? fetchWithJar(jar, new URL(dash.headerAvatarSrc, `${BASE}/`).toString(), {
-            headers: { Referer: `${BASE}/Dashboard.aspx` },
+    let safeAvatarUrl: string | null = null;
+    if (syncMode === 'full' && !photoDataUrl && dash.headerAvatarSrc) {
+      try {
+        safeAvatarUrl = assertSafeCgcUrl(dash.headerAvatarSrc, `${BASE}/`).toString();
+      } catch {
+        safeAvatarUrl = null;
+      }
+    }
+    const photoPromise = safeAvatarUrl
+      ? fetchWithJar(jar, safeAvatarUrl, {
+          headers: { Referer: `${BASE}/Dashboard.aspx` },
+        })
+          .then(async (imgRes) => {
+            const mime = imgRes.contentType.split(';')[0].trim().toLowerCase();
+            if (imgRes.status !== 200 || !mime.startsWith('image/') || mime.includes('svg')) {
+              return null;
+            }
+            const buf = await imgRes.arrayBuffer();
+            if (buf.byteLength === 0 || buf.byteLength > 2 * 1024 * 1024) {
+              return null;
+            }
+            return `data:${mime};base64,${Buffer.from(buf).toString('base64')}`;
           })
-            .then(async (imgRes) => {
-              if (
-                imgRes.status !== 200 ||
-                !imgRes.contentType.startsWith('image/') ||
-                imgRes.contentType.toLowerCase().includes('svg')
-              ) {
-                return null;
-              }
-              const buf = await imgRes.arrayBuffer();
-              return `data:${imgRes.contentType};base64,${Buffer.from(buf).toString('base64')}`;
-            })
-            .catch(() => null)
-        : Promise.resolve(photoDataUrl);
+          .catch(() => null)
+      : Promise.resolve(photoDataUrl);
 
     const [feesPaidRawRes, resolvedPhoto] = await Promise.all([feesPaidPromise, photoPromise]);
     const validFeesPaidRes = okHtmlRes(feesPaidRawRes);
@@ -306,6 +424,21 @@ export async function POST(req: Request) {
           dateLabel: formatDateMomentLl(todayIso),
         }))
       : [];
+
+    if (
+      syncMode === 'full' &&
+      validWeekTtRes?.status === 200 &&
+      weeklyRoutine.length === 0
+    ) {
+      logErpEvent({
+        route: '/api/portal/sync',
+        syncMode,
+        status: 200,
+        errorCode: 'PARSER_EMPTY',
+        emptyModule: 'timetable',
+        durationMs: Date.now() - startedAt,
+      });
+    }
 
     const extraHtmlFaculty: Record<string, string> = {};
     const absorbHtmlFaculty = (html: string | undefined) => {
@@ -412,10 +545,10 @@ export async function POST(req: Request) {
       ? parseProfile(validProfileRes.text)
       : {
           profile: { academic: {}, personal: {}, contact: {} },
-          studentId: username,
+          studentId,
           rollNo: '',
           enrollmentNo: '',
-          fullName: dash.userName || username,
+          fullName: dash.userName || studentId,
           program: '',
           semester: '',
           academicYear: '',
@@ -477,6 +610,29 @@ export async function POST(req: Request) {
     academic.syllabi = allSyllabi;
     academic.labManuals = allLabManuals;
     academic.teachingSchemes = allTeachingSchemes;
+
+    // Fallback: if StudentHome reported 0% for a subject, derive completion % from #syllabus or #teaching-scheme
+    academic.subjects = academic.subjects.map((sub) => {
+      if (sub.syllabusPct > 0) return sub;
+      const key = sub.shortCode.toUpperCase();
+      const subUnits = allSyllabi.filter((u) => u.subjectShort.toUpperCase() === key);
+      if (subUnits.length > 0) {
+        const completed = subUnits.filter((u) => /complete|done/i.test(u.status)).length;
+        if (completed > 0) {
+          return { ...sub, syllabusPct: Math.round((completed / subUnits.length) * 100) };
+        }
+      }
+      const subSchemes = allTeachingSchemes.filter((t) => t.subjectShort.toUpperCase() === key);
+      if (subSchemes.length > 0) {
+        const completed = subSchemes.filter(
+          (t) => Boolean(t.completedDate) || /complete|done|covered/i.test(t.status),
+        ).length;
+        if (completed > 0) {
+          return { ...sub, syllabusPct: Math.round((completed / subSchemes.length) * 100) };
+        }
+      }
+      return sub;
+    });
 
     // Enrich exam & routine full names, rooms, and multi-source full faculty names
     const nameByShort = new Map(academic.subjects.map((s) => [s.shortCode.toUpperCase(), s.fullName]));
@@ -668,8 +824,8 @@ export async function POST(req: Request) {
       mode: 'live',
       syncedAt: new Date().toISOString(),
       identity: {
-        name: profileParsed.fullName || dash.userName || username,
-        studentId: profileParsed.studentId || username,
+        name: profileParsed.fullName || dash.userName || studentId,
+        studentId: profileParsed.studentId || studentId,
         rollNo: profileParsed.rollNo || '',
         enrollmentNo: profileParsed.enrollmentNo || dash.enrollmentNo || '',
         program: profileParsed.program || '',
@@ -703,16 +859,40 @@ export async function POST(req: Request) {
       finalResults,
     };
 
-    const sessionToken = explicitLogin ? sealCredentials(creds) : undefined;
     const res = NextResponse.json(
-      { snapshot, syncMode, moduleStatus, ...(sessionToken ? { sessionToken } : {}) },
+      { snapshot, syncMode, moduleStatus },
       { headers: NO_STORE_HEADERS },
     );
-    if (explicitLogin) {
-      attachSessionCookie(res, creds, rememberSession, req);
+    if (explicitLogin || jar.isDirty()) {
+      await attachSessionCookie(
+        res,
+        {
+          studentId,
+          cookies: jar.serialize(),
+          issuedAt: explicitLogin ? Date.now() : (existingSession?.issuedAt ?? Date.now()),
+          remember: rememberSession,
+          sessionId: existingSession?.sessionId,
+        },
+        req,
+      );
     }
+    logErpEvent({
+      route: '/api/portal/sync',
+      syncMode,
+      status: 200,
+      durationMs: Date.now() - startedAt,
+      moduleStatus,
+    });
     return res;
   } catch (err) {
+    const status = err instanceof ErpError ? err.status : 500;
+    logErpEvent({
+      route: '/api/portal/sync',
+      syncMode: syncModeForLog,
+      status,
+      errorCode: classifyErpError(err),
+      durationMs: Date.now() - startedAt,
+    });
     if (err instanceof ErpError) {
       return NextResponse.json(
         { error: err.message },

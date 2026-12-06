@@ -1,82 +1,87 @@
 import {
   createCipheriv,
   createDecipheriv,
-  createHash,
+  hkdfSync,
   randomBytes,
 } from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import type { NextResponse } from 'next/server';
+import type { SerializedCookie } from '@/lib/erp/client';
+import { isUpstashConfigured, redisDel, redisGet, redisSetEx } from '@/lib/redis';
 
 export const SESSION_COOKIE_NAME = 'cgc_mate_session';
-const MAX_SESSION_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const PLACEHOLDER_SECRET = 'replace-with-a-random-32-byte-secret';
+const REMEMBER_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+const EPHEMERAL_TTL_SECONDS = 24 * 60 * 60; // 24 hours max for session-only cookie
+const REDIS_SESSION_PREFIX = 'mycgc:sess:v2:';
 
 export const NO_STORE_HEADERS: Record<string, string> = {
   'Cache-Control': 'no-store, no-cache, must-revalidate, private',
   Pragma: 'no-cache',
 };
 
-export interface PortalCredentials {
+export interface LoginCredentials {
   username: string;
   password: string;
 }
 
+export interface PortalSessionData {
+  studentId: string;
+  cookies: SerializedCookie[];
+  issuedAt: number;
+  remember: boolean;
+  sessionId?: string;
+}
+
 const globalForKey = globalThis as typeof globalThis & {
-  __cgcMateSessionKey?: Buffer;
+  __myCgcSessionKeyV2?: Buffer;
 };
 
 function getSessionKey(): Buffer {
-  if (globalForKey.__cgcMateSessionKey) {
-    return globalForKey.__cgcMateSessionKey;
+  if (globalForKey.__myCgcSessionKeyV2) {
+    return globalForKey.__myCgcSessionKeyV2;
   }
 
   const envSecret = process.env.SESSION_SECRET?.trim();
-  if (envSecret) {
-    const key = createHash('sha256').update(envSecret).digest();
-    globalForKey.__cgcMateSessionKey = key;
-    return key;
+  if (envSecret && envSecret !== PLACEHOLDER_SECRET && envSecret.length >= 32) {
+    const derived = Buffer.from(
+      hkdfSync(
+        'sha256',
+        Buffer.from(envSecret, 'utf8'),
+        Buffer.from('my-cgc-session-salt-v2', 'utf8'),
+        Buffer.from('my-cgc-aes-256-gcm-v2', 'utf8'),
+        32,
+      ),
+    );
+    globalForKey.__myCgcSessionKeyV2 = derived;
+    return derived;
   }
 
-  const keyFile = path.join(os.tmpdir(), 'cgc_mate_session_v1.key');
-  try {
-    if (fs.existsSync(keyFile)) {
-      const hex = fs.readFileSync(keyFile, 'utf8').trim();
-      if (/^[0-9a-f]{64}$/i.test(hex)) {
-        const key = Buffer.from(hex, 'hex');
-        globalForKey.__cgcMateSessionKey = key;
-        return key;
-      }
-    }
-    const generated = randomBytes(32);
-    fs.writeFileSync(keyFile, generated.toString('hex'), { mode: 0o600 });
-    globalForKey.__cgcMateSessionKey = generated;
-    return generated;
-  } catch {
-    const fallback = randomBytes(32);
-    globalForKey.__cgcMateSessionKey = fallback;
-    return fallback;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'SESSION_SECRET must be set to a random secret of at least 32 characters in production.',
+    );
   }
+
+  // Ephemeral in-memory fallback strictly for non-production local dev
+  const devKey = randomBytes(32);
+  globalForKey.__myCgcSessionKeyV2 = devKey;
+  return devKey;
 }
 
-export function sealCredentials(creds: PortalCredentials): string {
+function sealPayload(payloadObj: unknown): string {
   const key = getSessionKey();
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const payload = JSON.stringify({
-    u: creds.username,
-    p: creds.password,
-    t: Date.now(),
-  });
+  const payload = JSON.stringify(payloadObj);
   const encrypted = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
-  return `v1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+  return `v2.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
 }
 
-export function unsealCredentials(token: string): PortalCredentials | null {
+function unsealPayload(token: string): Record<string, unknown> | null {
   try {
     const parts = token.split('.');
-    if (parts.length !== 4 || parts[0] !== 'v1') return null;
+    if (parts.length !== 4 || parts[0] !== 'v2') return null;
     const iv = Buffer.from(parts[1], 'base64url');
     const tag = Buffer.from(parts[2], 'base64url');
     const ciphertext = Buffer.from(parts[3], 'base64url');
@@ -85,20 +90,60 @@ export function unsealCredentials(token: string): PortalCredentials | null {
     const decipher = createDecipheriv('aes-256-gcm', getSessionKey(), iv);
     decipher.setAuthTag(tag);
     const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
-    const parsed = JSON.parse(plain) as { u?: unknown; p?: unknown; t?: unknown };
-    if (
-      typeof parsed.u !== 'string' ||
-      typeof parsed.p !== 'string' ||
-      typeof parsed.t !== 'number'
-    ) {
-      return null;
-    }
-    if (Date.now() - parsed.t > MAX_SESSION_AGE_MS) return null;
-    if (!parsed.u.trim() || !parsed.p) return null;
-    return { username: parsed.u.trim(), password: parsed.p };
+    const parsed = JSON.parse(plain) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+function parseSessionObject(parsed: Record<string, unknown> | null): PortalSessionData | null {
+  if (!parsed) return null;
+  const studentId = typeof parsed.studentId === 'string' ? parsed.studentId.trim() : '';
+  const issuedAt = typeof parsed.issuedAt === 'number' ? parsed.issuedAt : 0;
+  const remember = parsed.remember !== false;
+  const rawCookies = Array.isArray(parsed.cookies) ? parsed.cookies : [];
+
+  if (!studentId || !issuedAt || rawCookies.length === 0) return null;
+
+  const maxAgeMs = (remember ? REMEMBER_TTL_SECONDS : EPHEMERAL_TTL_SECONDS) * 1000;
+  if (Date.now() - issuedAt > maxAgeMs) return null;
+
+  const cookies: SerializedCookie[] = [];
+  for (const c of rawCookies) {
+    if (!c || typeof c !== 'object') continue;
+    const rec = c as Partial<SerializedCookie>;
+    if (
+      typeof rec.name === 'string' &&
+      typeof rec.value === 'string' &&
+      typeof rec.domain === 'string' &&
+      typeof rec.path === 'string'
+    ) {
+      cookies.push({
+        name: rec.name,
+        value: rec.value,
+        domain: rec.domain,
+        path: rec.path,
+        ...(typeof rec.expiresAt === 'number' ? { expiresAt: rec.expiresAt } : {}),
+      });
+    }
+  }
+  if (!cookies.length) return null;
+
+  return { studentId, cookies, issuedAt, remember };
+}
+
+export function sealSession(data: PortalSessionData): string {
+  return sealPayload({
+    studentId: data.studentId,
+    cookies: data.cookies,
+    issuedAt: data.issuedAt,
+    remember: data.remember,
+  });
+}
+
+export function unsealSession(token: string): PortalSessionData | null {
+  return parseSessionObject(unsealPayload(token));
 }
 
 function parseCookieHeader(header: string | null): Record<string, string> {
@@ -120,37 +165,49 @@ function parseCookieHeader(header: string | null): Record<string, string> {
   return out;
 }
 
-export function readSessionFromRequest(req: Request): PortalCredentials | null {
-  const headerToken = req.headers.get('x-portal-session')?.trim();
+/**
+ * Reads the active ERP session strictly from the HttpOnly cookie (never headers/body).
+ * Resolves Upstash-backed opaque session IDs when UPSTASH_REDIS_REST_* are configured.
+ */
+export async function readSessionFromRequest(req: Request): Promise<PortalSessionData | null> {
   const cookies = parseCookieHeader(req.headers.get('cookie'));
   const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (!cookieToken) return null;
 
-  if (cookieToken) {
-    const creds = unsealCredentials(cookieToken);
-    if (creds) return creds;
+  const outer = unsealPayload(cookieToken);
+  if (!outer) return null;
+
+  // Upstash-backed revocable session reference
+  if (typeof outer.sid === 'string' && /^[A-Za-z0-9_-]{32,64}$/.test(outer.sid)) {
+    if (!isUpstashConfigured()) return null;
+    const stored = await redisGet(`${REDIS_SESSION_PREFIX}${outer.sid}`);
+    if (!stored) return null;
+    const session = unsealSession(stored);
+    if (!session) return null;
+    return { ...session, sessionId: outer.sid };
   }
-  if (headerToken) {
-    return unsealCredentials(headerToken);
-  }
-  return null;
+
+  return parseSessionObject(outer);
 }
 
 /**
- * Resolves credentials cleanly from either an explicit login body (capped)
- * or the encrypted HttpOnly session cookie so post-login requests never expose
- * raw credentials in client storage or network payloads.
+ * Validates explicit login credentials submitted during sign-in (never persisted).
  */
-export function resolvePortalCredentials(
-  req: Request,
+export function resolveExplicitLoginCredentials(
   body: { username?: unknown; password?: unknown } | null,
-): PortalCredentials | null {
+): LoginCredentials | null {
   const rawUser = typeof body?.username === 'string' ? body.username.trim() : '';
   const rawPass = typeof body?.password === 'string' ? body.password : '';
-  if (rawUser && rawPass) {
-    if (rawUser.length > 64 || rawPass.length > 256) return null;
-    return { username: rawUser, password: rawPass };
+  if (!rawUser || !rawPass) return null;
+  if (
+    rawUser.length > 64 ||
+    rawPass.length > 256 ||
+    /[\r\n\0]/.test(rawUser) ||
+    /\0/.test(rawPass)
+  ) {
+    return null;
   }
-  return readSessionFromRequest(req);
+  return { username: rawUser, password: rawPass };
 }
 
 function isHttpsRequest(req?: Request): boolean {
@@ -164,24 +221,51 @@ function isHttpsRequest(req?: Request): boolean {
   }
 }
 
-export function attachSessionCookie(
+export async function attachSessionCookie(
   res: NextResponse,
-  creds: PortalCredentials,
-  remember = true,
+  data: PortalSessionData,
   req?: Request,
-): void {
+): Promise<void> {
+  const ttlSeconds = data.remember ? REMEMBER_TTL_SECONDS : EPHEMERAL_TTL_SECONDS;
+  let cookieValue: string;
+
+  if (isUpstashConfigured()) {
+    const sid = data.sessionId || randomBytes(32).toString('base64url');
+    const saved = await redisSetEx(
+      `${REDIS_SESSION_PREFIX}${sid}`,
+      ttlSeconds,
+      sealSession(data),
+    );
+    cookieValue = saved
+      ? sealPayload({ sid, issuedAt: data.issuedAt, remember: data.remember })
+      : sealSession(data);
+  } else {
+    cookieValue = sealSession(data);
+  }
+
   res.cookies.set({
     name: SESSION_COOKIE_NAME,
-    value: sealCredentials(creds),
+    value: cookieValue,
     httpOnly: true,
     sameSite: 'lax',
     secure: isHttpsRequest(req),
     path: '/',
-    ...(remember ? { maxAge: 60 * 60 * 24 * 30 } : {}),
+    ...(data.remember ? { maxAge: REMEMBER_TTL_SECONDS } : {}),
   });
 }
 
-export function clearSessionCookie(res: NextResponse, req?: Request): void {
+export async function clearSessionCookie(res: NextResponse, req?: Request): Promise<void> {
+  if (req && isUpstashConfigured()) {
+    const cookies = parseCookieHeader(req.headers.get('cookie'));
+    const cookieToken = cookies[SESSION_COOKIE_NAME];
+    if (cookieToken) {
+      const outer = unsealPayload(cookieToken);
+      if (outer && typeof outer.sid === 'string' && /^[A-Za-z0-9_-]{32,64}$/.test(outer.sid)) {
+        await redisDel(`${REDIS_SESSION_PREFIX}${outer.sid}`);
+      }
+    }
+  }
+
   res.cookies.set({
     name: SESSION_COOKIE_NAME,
     value: '',

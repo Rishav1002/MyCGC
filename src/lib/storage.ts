@@ -1,12 +1,15 @@
 import { get, set, del } from 'idb-keyval';
-import { isSameAsStudentName, sanitizeFacultyName } from '@/lib/attendance-math';
+import {
+  getDefaultSemesterStart,
+  isSameAsStudentName,
+  sanitizeFacultyName,
+} from '@/lib/attendance-math';
 import type { LectureLogEntry, PortalSnapshot, UserSettings } from '@/types/portal';
 
 const SNAPSHOT_KEY = 'cgc_pulse_snapshot_v2';
 const DATELOGS_KEY = 'cgc_pulse_datelogs_v2';
 const SETTINGS_KEY = 'cgc_pulse_settings_v1';
 const LAST_STUDENT_KEY = 'cgc_mate_student_hint_v1';
-const SEALED_SESSION_KEY = 'cgc_mate_sealed_session_v1';
 const LAST_FULL_SYNC_KEY = 'cgc_mate_last_full_sync_v1';
 const LEGACY_FACULTY_MAP_KEY = 'cgc_mate_faculty_map_v1';
 const FACULTY_MAP_KEY = 'cgc_mate_faculty_map_v2';
@@ -18,18 +21,21 @@ export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'auto',
   showFeeAlert: true,
   autoRefreshOnOpen: false,
-  semesterStart: '2026-07-27',
+  semesterStart: getDefaultSemesterStart(),
 };
 
-/** Purges any legacy plaintext credential entry and polluted v1 faculty cache in localStorage. */
+/** Purges legacy plaintext credentials, polluted v1 faculty cache, and deprecated JS-readable tokens. */
 export function purgeLegacyCredentials(): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(LEGACY_CREDS_KEY);
     localStorage.removeItem(LEGACY_FACULTY_MAP_KEY);
+    localStorage.removeItem('cgc_mate_sealed_session_v1');
+    sessionStorage.removeItem('cgc_mate_sealed_session_v1');
   } catch {
     // Ignore storage access errors
   }
+  void del('cgc_mate_sealed_session_v1').catch(() => null);
 }
 
 export function mergeFacultyMaps(
@@ -168,7 +174,7 @@ export function saveSettings(settings: UserSettings): void {
   }
 }
 
-/** Stores only the non-secret Student ID hint when "Remember" is enabled (never passwords). */
+/** Stores only the non-secret Student ID hint when "Keep me signed in" is enabled (never passwords). */
 export function loadRememberedStudentId(): string {
   if (typeof window === 'undefined') return '';
   purgeLegacyCredentials();
@@ -190,52 +196,6 @@ export function saveRememberedStudentId(studentId: string | null): void {
     }
   } catch {
     // Ignore
-  }
-}
-
-/**
- * Stores only the server-sealed AES-256-GCM opaque session token (never plaintext passwords)
- * so iOS standalone Home Screen PWAs survive app restarts even if iOS evicts fetch cookies.
- */
-export async function loadSealedSessionToken(): Promise<string | null> {
-  if (typeof window === 'undefined') return null;
-  purgeLegacyCredentials();
-  try {
-    const fromLs = localStorage.getItem(SEALED_SESSION_KEY);
-    if (fromLs) return fromLs;
-    const fromSs = sessionStorage.getItem(SEALED_SESSION_KEY);
-    if (fromSs) return fromSs;
-    const fromIdb = await get<string>(SEALED_SESSION_KEY);
-    return fromIdb || null;
-  } catch {
-    return null;
-  }
-}
-
-export async function saveSealedSessionToken(
-  token: string | null,
-  remember = true,
-): Promise<void> {
-  if (typeof window === 'undefined') return;
-  purgeLegacyCredentials();
-  try {
-    if (!token) {
-      localStorage.removeItem(SEALED_SESSION_KEY);
-      sessionStorage.removeItem(SEALED_SESSION_KEY);
-      await del(SEALED_SESSION_KEY);
-      return;
-    }
-    if (remember) {
-      localStorage.setItem(SEALED_SESSION_KEY, token);
-      sessionStorage.removeItem(SEALED_SESSION_KEY);
-      await set(SEALED_SESSION_KEY, token);
-    } else {
-      sessionStorage.setItem(SEALED_SESSION_KEY, token);
-      localStorage.removeItem(SEALED_SESSION_KEY);
-      await del(SEALED_SESSION_KEY);
-    }
-  } catch {
-    // Ignore storage quota errors
   }
 }
 
@@ -268,7 +228,6 @@ export async function clearAllLocalData(): Promise<void> {
   try {
     await del(SNAPSHOT_KEY);
     await del(DATELOGS_KEY);
-    await del(SEALED_SESSION_KEY);
   } catch {
     // Ignore
   }
@@ -276,10 +235,8 @@ export async function clearAllLocalData(): Promise<void> {
     purgeLegacyCredentials();
     try {
       localStorage.removeItem(LAST_STUDENT_KEY);
-      localStorage.removeItem(SEALED_SESSION_KEY);
       localStorage.removeItem(LAST_FULL_SYNC_KEY);
       localStorage.removeItem(FACULTY_MAP_KEY);
-      sessionStorage.removeItem(SEALED_SESSION_KEY);
     } catch {
       // Ignore
     }

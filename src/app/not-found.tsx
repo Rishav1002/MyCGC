@@ -15,7 +15,7 @@ export default function NotFound() {
         </p>
         <Link
           href="/"
-          className="inline-flex items-center justify-center rounded-[8px] bg-[var(--brand-spine)] px-4 py-2.5 text-sm font-semibold text-[var(--brand-ink)]"
+          className="inline-flex items-center justify-center rounded-full bg-[var(--brand-spine)] px-5 py-2.5 text-sm font-semibold text-[#101218] hover:opacity-90 transition-opacity"
         >
           Return to Today
         </Link>

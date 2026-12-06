@@ -1,12 +1,18 @@
 import { NextResponse } from 'next/server';
 import {
+  CookieJar,
   ErpError,
   extractHiddenInputs,
   fetchWithJar,
   isErpAuthRedirect,
-  loginToCgcPortal,
 } from '@/lib/erp/client';
-import { NO_STORE_HEADERS, resolvePortalCredentials } from '@/lib/erp/session';
+import {
+  attachSessionCookie,
+  clearSessionCookie,
+  NO_STORE_HEADERS,
+  readSessionFromRequest,
+} from '@/lib/erp/session';
+import { classifyErpError, logErpEvent } from '@/lib/erp/telemetry';
 import { isValidAttendancePageHtml, parseDateWiseAttendanceColVerified } from '@/lib/erp/parsers';
 import { formatDateMomentLl } from '@/lib/attendance-math';
 import type { LectureLogEntry } from '@/types/portal';
@@ -34,15 +40,33 @@ function buildAttendanceForm(
   return form;
 }
 
+async function expiredResponse(req: Request): Promise<NextResponse> {
+  const res = NextResponse.json(
+    { error: 'Session expired. Please sign in again.' },
+    { status: 401, headers: NO_STORE_HEADERS },
+  );
+  await clearSessionCookie(res, req);
+  return res;
+}
+
 export async function POST(req: Request) {
+  const startedAt = Date.now();
   try {
+    const session = await readSessionFromRequest(req);
+    if (!session) {
+      logErpEvent({
+        route: '/api/portal/attendance-batch',
+        status: 401,
+        errorCode: 'AUTH_REDIRECT',
+        durationMs: Date.now() - startedAt,
+      });
+      return expiredResponse(req);
+    }
+
     const body = (await req.json().catch(() => null)) as {
-      username?: unknown;
-      password?: unknown;
       dates?: unknown;
     } | null;
 
-    const creds = resolvePortalCredentials(req, body);
     const rawDates = Array.isArray(body?.dates) ? body.dates : [];
     const dates = Array.from(
       new Set(
@@ -52,21 +76,33 @@ export async function POST(req: Request) {
       ),
     ).slice(0, 15);
 
-    if (!creds) {
-      return NextResponse.json(
-        { error: 'Session expired. Please sign in again.' },
-        { status: 401, headers: NO_STORE_HEADERS },
-      );
-    }
     if (!dates.length) {
       return NextResponse.json({ logs: {}, failedDates: [] }, { headers: NO_STORE_HEADERS });
     }
 
-    const { jar } = await loginToCgcPortal(creds.username, creds.password);
+    const jar = CookieJar.fromSerialized(session.cookies);
     const attGet = await fetchWithJar(jar, ATTENDANCE_URL, {
       headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
     });
-    if (isErpAuthRedirect(attGet) || !isValidAttendancePageHtml(attGet.text)) {
+    if (isErpAuthRedirect(attGet)) {
+      logErpEvent({
+        route: '/api/portal/attendance-batch',
+        status: 401,
+        errorCode: 'AUTH_REDIRECT',
+        durationMs: Date.now() - startedAt,
+      });
+      return expiredResponse(req);
+    }
+    if (!isValidAttendancePageHtml(attGet.text)) {
+      if (attGet.status === 200) {
+        logErpEvent({
+          route: '/api/portal/attendance-batch',
+          status: 200,
+          errorCode: 'PARSER_EMPTY',
+          emptyModule: 'attendance',
+          durationMs: Date.now() - startedAt,
+        });
+      }
       throw new ErpError('Could not initialize CGC attendance session. Please retry.', 502);
     }
 
@@ -77,6 +113,7 @@ export async function POST(req: Request) {
 
     const logs: Record<string, LectureLogEntry[]> = {};
     const retrySequential: string[] = [];
+    let sawAuthRedirect = false;
 
     // Bounded 4-worker parallel pool sharing one authenticated jar, with strict date verification
     let cursor = 0;
@@ -97,7 +134,12 @@ export async function POST(req: Request) {
             body: form.toString(),
           }).catch(() => null);
 
-          if (!res || isErpAuthRedirect(res) || !isValidAttendancePageHtml(res.text)) {
+          if (res && isErpAuthRedirect(res)) {
+            sawAuthRedirect = true;
+            retrySequential.push(dateIso);
+            continue;
+          }
+          if (!res || !isValidAttendancePageHtml(res.text)) {
             retrySequential.push(dateIso);
             continue;
           }
@@ -111,6 +153,10 @@ export async function POST(req: Request) {
         }
       }),
     );
+
+    if (sawAuthRedirect && Object.keys(logs).length === 0) {
+      return expiredResponse(req);
+    }
 
     // Chained ViewState sequential recovery for any concurrent collision/transient hiccup
     const failedDates: string[] = [];
@@ -128,7 +174,14 @@ export async function POST(req: Request) {
         body: form.toString(),
       }).catch(() => null);
 
-      if (!res || isErpAuthRedirect(res)) {
+      if (res && isErpAuthRedirect(res)) {
+        if (Object.keys(logs).length === 0) {
+          return expiredResponse(req);
+        }
+        failedDates.push(...retrySequential.slice(idx));
+        break;
+      }
+      if (!res) {
         failedDates.push(...retrySequential.slice(idx));
         break;
       }
@@ -155,8 +208,28 @@ export async function POST(req: Request) {
       }
     }
 
-    return NextResponse.json({ logs, failedDates }, { headers: NO_STORE_HEADERS });
+    const out = NextResponse.json({ logs, failedDates }, { headers: NO_STORE_HEADERS });
+    if (jar.isDirty()) {
+      await attachSessionCookie(
+        out,
+        { ...session, cookies: jar.serialize() },
+        req,
+      );
+    }
+    logErpEvent({
+      route: '/api/portal/attendance-batch',
+      status: 200,
+      durationMs: Date.now() - startedAt,
+    });
+    return out;
   } catch (err) {
+    const status = err instanceof ErpError ? err.status : 500;
+    logErpEvent({
+      route: '/api/portal/attendance-batch',
+      status,
+      errorCode: classifyErpError(err),
+      durationMs: Date.now() - startedAt,
+    });
     if (err instanceof ErpError) {
       return NextResponse.json(
         { error: err.message },

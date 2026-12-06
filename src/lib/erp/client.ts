@@ -12,36 +12,168 @@ export class ErpError extends Error {
   }
 }
 
+export interface SerializedCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  expiresAt?: number;
+}
+
+function normalizeCookiePath(rawPath?: string): string {
+  const trimmed = (rawPath || '/').trim();
+  if (!trimmed.startsWith('/')) return '/';
+  return trimmed.length > 1 && trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+}
+
+function pathMatches(reqPath: string, cookiePath: string): boolean {
+  if (cookiePath === '/') return true;
+  if (reqPath === cookiePath) return true;
+  return reqPath.startsWith(`${cookiePath}/`);
+}
+
 export class CookieJar {
-  private cookies = new Map<string, { name: string; value: string; domain: string; path: string }>();
+  private cookies = new Map<string, SerializedCookie>();
+  private dirty = false;
+
+  static fromSerialized(entries: unknown): CookieJar {
+    const jar = new CookieJar();
+    if (!Array.isArray(entries)) return jar;
+    const now = Date.now();
+    for (const item of entries) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<SerializedCookie>;
+      if (
+        typeof rec.name !== 'string' ||
+        typeof rec.value !== 'string' ||
+        typeof rec.domain !== 'string' ||
+        typeof rec.path !== 'string'
+      ) {
+        continue;
+      }
+      const domain = rec.domain.toLowerCase().trim();
+      if (!domain || (domain !== 'cgc.ac.in' && !domain.endsWith('.cgc.ac.in'))) {
+        continue;
+      }
+      if (typeof rec.expiresAt === 'number' && rec.expiresAt <= now) {
+        continue;
+      }
+      const path = normalizeCookiePath(rec.path);
+      jar.cookies.set(`${domain}|${path}|${rec.name}`, {
+        name: rec.name,
+        value: rec.value,
+        domain,
+        path,
+        ...(typeof rec.expiresAt === 'number' ? { expiresAt: rec.expiresAt } : {}),
+      });
+    }
+    jar.dirty = false;
+    return jar;
+  }
+
+  serialize(): SerializedCookie[] {
+    const now = Date.now();
+    const out: SerializedCookie[] = [];
+    for (const [key, c] of this.cookies.entries()) {
+      if (c.expiresAt !== undefined && c.expiresAt <= now) {
+        this.cookies.delete(key);
+        continue;
+      }
+      out.push({ ...c });
+    }
+    return out;
+  }
+
+  isDirty(): boolean {
+    return this.dirty;
+  }
+
+  resetDirty(): void {
+    this.dirty = false;
+  }
 
   store(setCookies: string[], url: string) {
+    if (!setCookies.length) return;
     const parsedUrl = new URL(url);
+    const now = Date.now();
+
     for (const raw of setCookies) {
       const [nv, ...attrs] = raw.split(';').map((p) => p.trim());
       const eq = nv.indexOf('=');
       if (eq === -1) continue;
-      const name = nv.slice(0, eq);
-      const value = nv.slice(eq + 1);
+      const name = nv.slice(0, eq).trim();
+      const value = nv.slice(eq + 1).trim();
+      if (!name) continue;
+
       let domain = parsedUrl.hostname.toLowerCase();
       let cookiePath = '/';
+      let expiresAt: number | undefined;
+      let expired = false;
 
       for (const attr of attrs) {
-        const [ak, av] = attr.split('=');
-        const key = ak.toLowerCase();
-        if (key === 'domain' && av) domain = av.replace(/^\./, '').toLowerCase();
-        if (key === 'path' && av) cookiePath = av;
+        const attrEq = attr.indexOf('=');
+        const ak = (attrEq === -1 ? attr : attr.slice(0, attrEq)).trim().toLowerCase();
+        const av = attrEq === -1 ? '' : attr.slice(attrEq + 1).trim();
+
+        if (ak === 'domain' && av) {
+          const cand = av.replace(/^\./, '').toLowerCase();
+          if (cand === 'cgc.ac.in' || cand.endsWith('.cgc.ac.in')) {
+            domain = cand;
+          }
+        } else if (ak === 'path' && av) {
+          cookiePath = normalizeCookiePath(av);
+        } else if (ak === 'max-age' && av) {
+          const secs = Number(av);
+          if (Number.isFinite(secs)) {
+            if (secs <= 0) {
+              expired = true;
+            } else {
+              expiresAt = now + secs * 1000;
+            }
+          }
+        } else if (ak === 'expires' && av && expiresAt === undefined && !expired) {
+          const ts = Date.parse(av);
+          if (Number.isFinite(ts)) {
+            if (ts <= now) {
+              expired = true;
+            } else {
+              expiresAt = ts;
+            }
+          }
+        }
       }
-      this.cookies.set(`${domain}|${cookiePath}|${name}`, { name, value, domain, path: cookiePath });
+
+      const key = `${domain}|${cookiePath}|${name}`;
+      if (expired) {
+        if (this.cookies.delete(key)) {
+          this.dirty = true;
+        }
+        continue;
+      }
+
+      this.cookies.set(key, {
+        name,
+        value,
+        domain,
+        path: cookiePath,
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
+      });
+      this.dirty = true;
     }
   }
 
   headerFor(url: string): string {
     const parsedUrl = new URL(url);
     const host = parsedUrl.hostname.toLowerCase();
+    const now = Date.now();
     const out: string[] = [];
-    for (const c of this.cookies.values()) {
-      if ((host === c.domain || host.endsWith(`.${c.domain}`)) && parsedUrl.pathname.startsWith(c.path)) {
+
+    for (const [key, c] of this.cookies.entries()) {
+      if (c.expiresAt !== undefined && c.expiresAt <= now) {
+        this.cookies.delete(key);
+        continue;
+      }
+      if ((host === c.domain || host.endsWith(`.${c.domain}`)) && pathMatches(parsedUrl.pathname, c.path)) {
         out.push(`${c.name}=${c.value}`);
       }
     }
@@ -49,7 +181,7 @@ export class CookieJar {
   }
 }
 
-export function assertSafeCgcUrl(rawUrl: string, base?: string): URL {
+export function assertSafeCgcUrl(rawUrl: string, base?: string, allowedHosts?: ReadonlySet<string>): URL {
   let parsed: URL;
   try {
     parsed = base ? new URL(rawUrl, base) : new URL(rawUrl);
@@ -63,23 +195,85 @@ export function assertSafeCgcUrl(rawUrl: string, base?: string): URL {
     throw new ErpError('URL credentials are not allowed', 403);
   }
   const host = parsed.hostname.toLowerCase();
-  if (host !== 'cgc.ac.in' && !host.endsWith('.cgc.ac.in')) {
+  if (allowedHosts) {
+    if (!allowedHosts.has(host)) {
+      throw new ErpError('Untrusted portal host blocked', 403);
+    }
+  } else if (host !== 'cgc.ac.in' && !host.endsWith('.cgc.ac.in')) {
     throw new ErpError('Untrusted portal host blocked', 403);
   }
   return parsed;
+}
+
+async function readResponseWithCap(res: Response, maxBytes?: number): Promise<ArrayBuffer> {
+  if (!maxBytes) {
+    return res.arrayBuffer();
+  }
+
+  const contentLengthRaw = res.headers.get('content-length');
+  if (contentLengthRaw) {
+    const declared = Number(contentLengthRaw);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new ErpError('File exceeds maximum allowed size.', 413);
+    }
+  }
+
+  if (!res.body) {
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > maxBytes) {
+      throw new ErpError('File exceeds maximum allowed size.', 413);
+    }
+    return buf;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => null);
+        throw new ErpError('File exceeds maximum allowed size.', 413);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer;
 }
 
 export async function fetchWithJar(
   jar: CookieJar,
   url: string,
   opts: RequestInit = {},
-  maxRedirects = 8
-): Promise<{ status: number; url: string; text: string; contentType: string; arrayBuffer: () => Promise<ArrayBuffer> }> {
-  let currentUrl = assertSafeCgcUrl(url).toString();
+  maxRedirects = 8,
+  maxBytes?: number,
+  allowedHosts?: ReadonlySet<string>,
+): Promise<{
+  status: number;
+  url: string;
+  text: string;
+  contentType: string;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+}> {
+  let currentUrl = assertSafeCgcUrl(url, undefined, allowedHosts).toString();
   let currentOpts: RequestInit = { ...opts };
 
   for (let i = 0; i < maxRedirects; i++) {
-    const validatedUrl = assertSafeCgcUrl(currentUrl);
+    const validatedUrl = assertSafeCgcUrl(currentUrl, undefined, allowedHosts);
     currentUrl = validatedUrl.toString();
 
     const headers = new Headers(currentOpts.headers || {});
@@ -118,20 +312,22 @@ export async function fetchWithJar(
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       if (!loc) {
+        const buf = await readResponseWithCap(res, maxBytes);
+        const text = new TextDecoder('utf-8').decode(buf);
         return {
           status: res.status,
           url: currentUrl,
-          text: await res.text(),
+          text,
           contentType: res.headers.get('content-type') || '',
-          arrayBuffer: () => res.arrayBuffer(),
+          arrayBuffer: async () => buf,
         };
       }
-      currentUrl = assertSafeCgcUrl(loc, currentUrl).toString();
+      currentUrl = assertSafeCgcUrl(loc, currentUrl, allowedHosts).toString();
       currentOpts = { method: 'GET', headers: { Referer: currentUrl } };
       continue;
     }
 
-    const buf = await res.arrayBuffer();
+    const buf = await readResponseWithCap(res, maxBytes);
     const text = new TextDecoder('utf-8').decode(buf);
     return {
       status: res.status,
@@ -146,6 +342,7 @@ export async function fetchWithJar(
 }
 
 export function isErpAuthRedirect(res: { status: number; url: string; text: string }): boolean {
+  if (res.status === 401 || res.status === 403) return true;
   if (res.status >= 400) return true;
   try {
     const host = new URL(res.url).hostname.toLowerCase();
@@ -213,6 +410,12 @@ export async function loginToCgcPortal(username: string, password: string): Prom
     throw new ErpError(infoMsg || 'Invalid Student ID or password', 401);
   }
 
-  const landingUrl = new URL(decodeURIComponent(redirectMatch[1]), 'https://login.cgc.ac.in/').toString();
+  let decodedRedirect = redirectMatch[1];
+  try {
+    decodedRedirect = decodeURIComponent(redirectMatch[1]);
+  } catch {
+    // Keep raw target if percent-decoding fails
+  }
+  const landingUrl = assertSafeCgcUrl(decodedRedirect, 'https://login.cgc.ac.in/').toString();
   return { jar, landingUrl };
 }

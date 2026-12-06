@@ -1,4 +1,4 @@
-import { buildDateRangeIso, toLocalIsoDate } from '@/lib/attendance-math';
+import { buildDateRangeIso, getDefaultSemesterStart, toLocalIsoDate } from '@/lib/attendance-math';
 import type { LectureLogEntry, PortalSnapshot, RoutineSlot } from '@/types/portal';
 
 /**
@@ -35,7 +35,7 @@ function formatDdMmYyyy(iso: string): string {
  * Generates a complete, self-contained fictional student dataset for Demo Preview mode.
  * Zero real student data or network calls are used.
  */
-export function createDemoSnapshot(semesterStart = '2026-07-27'): PortalSnapshot {
+export function createDemoSnapshot(semesterStart = getDefaultSemesterStart()): PortalSnapshot {
   const todayIso = toLocalIsoDate();
   const yestIso = addDaysIso(todayIso, -1);
 

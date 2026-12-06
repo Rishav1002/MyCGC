@@ -106,7 +106,7 @@ export function parseDashboard(html: string) {
       title,
       docType: 'Lecture Note/OHPs/PPTs',
       date: clean(`${day} ${mnthYr}`),
-      downloadUrl: link ? new URL(link, 'https://student.cgc.ac.in/').toString() : '#',
+      downloadUrl: safePortalHref(link, 'https://student.cgc.ac.in/') || '#',
     });
   });
 
@@ -227,7 +227,7 @@ export function parseSpiCpi(jsonText: string): string {
 
 function parseLectureUl(
   $: cheerio.CheerioAPI,
-  ulEl: cheerio.Cheerio<any>,
+  ulEl: ReturnType<cheerio.CheerioAPI>,
   dateIso: string,
   dateLabel: string
 ): LectureLogEntry[] {
@@ -936,7 +936,65 @@ export function parseAcademicHome(html: string): AcademicHubData {
     const courseCode = m ? m[2] : codePart;
 
     const weeklyDays = clean($(card).find('h3.txt-blue').text());
-    const syllabusPct = parseNumber(clean($(card).find('h3.txt-green').text()));
+
+    let syllabusPct = 0;
+    const pctCandidates = $(card)
+      .find('h3.txt-green, h3.txt-orange, h3.txt-red, h3.txt-yellow, h3[class*="txt-"]')
+      .not('.txt-blue');
+    pctCandidates.each((__, el) => {
+      const mPct = clean($(el).text()).match(/(\d+(?:\.\d+)?)\s*%/);
+      if (mPct) {
+        syllabusPct = Math.min(100, Math.max(0, Number(mPct[1])));
+        return false;
+      }
+    });
+
+    if (syllabusPct === 0) {
+      $(card)
+        .find('h1, h2, h3, h4, h5, h6, p, td, li, span, small, strong, b, div')
+        .not('.txt-blue')
+        .each((__, el) => {
+          const txt = clean($(el).text());
+          if (!txt || txt.length > 80) return;
+          const mPct = txt.match(/(\d+(?:\.\d+)?)\s*%/);
+          if (mPct) {
+            syllabusPct = Math.min(100, Math.max(0, Number(mPct[1])));
+            return false;
+          }
+        });
+    }
+
+    if (syllabusPct === 0) {
+      const cardClone = $(card).clone();
+      cardClone.find('a[id$="_aTagSubjectSyllabus"], h3.txt-blue').remove();
+      const cardTextMatch = clean(cardClone.text()).match(/(\d+(?:\.\d+)?)\s*%/);
+      if (cardTextMatch) {
+        syllabusPct = Math.min(100, Math.max(0, Number(cardTextMatch[1])));
+      }
+    }
+
+    if (syllabusPct === 0) {
+      $(card)
+        .find('[aria-valuenow], [data-percent], [data-progress], [data-value], [style*="width"], .progress-bar')
+        .each((__, el) => {
+          const attrVal =
+            $(el).attr('aria-valuenow') ??
+            $(el).attr('data-percent') ??
+            $(el).attr('data-progress') ??
+            $(el).attr('data-value');
+          if (attrVal && /^\d+(?:\.\d+)?$/.test(attrVal.trim())) {
+            syllabusPct = Math.min(100, Math.max(0, Number(attrVal.trim())));
+            return false;
+          }
+          const styleAttr = $(el).attr('style') || '';
+          const widthMatch = styleAttr.match(/width\s*:\s*(\d+(?:\.\d+)?)\s*%/i);
+          if (widthMatch) {
+            syllabusPct = Math.min(100, Math.max(0, Number(widthMatch[1])));
+            return false;
+          }
+        });
+    }
+
     const href = anchor.attr('href') || '#';
 
     const honorificOrLabelRe = /^(?:dr|prof|mr|mrs|ms|miss|er)\.?\s+[a-z]{2,}/i;
@@ -962,7 +1020,7 @@ export function parseAcademicHome(html: string): AcademicHubData {
       fullName: fullName || shortCode,
       weeklyDays,
       syllabusPct,
-      detailUrl: href !== '#' ? new URL(href, 'https://student.cgc.ac.in/AcademicDash/StudentUI/').toString() : '#',
+      detailUrl: safePortalHref(href, 'https://student.cgc.ac.in/AcademicDash/StudentUI/') || '#',
       ...(faculty ? { faculty } : {}),
     });
   });
@@ -1003,9 +1061,7 @@ export function parseEcontentPage(html: string): EContentItem[] {
         title,
         docType,
         date,
-        downloadUrl: link && !link.startsWith('javascript:')
-          ? new URL(link, 'https://student.cgc.ac.in/').toString()
-          : '#',
+        downloadUrl: safePortalHref(link, 'https://student.cgc.ac.in/') || '#',
       });
     });
 
@@ -1053,9 +1109,7 @@ export function parseSubjectDetailsPage(
       title,
       docType: extMatch ? extMatch[1].toUpperCase() : 'Notes',
       date: dateMatch ? dateMatch[1] : '',
-      downloadUrl: link && !link.startsWith('javascript:')
-        ? new URL(link, 'https://student.cgc.ac.in/AcademicDash/StudentUI/').toString()
-        : '#',
+      downloadUrl: safePortalHref(link, 'https://student.cgc.ac.in/AcademicDash/StudentUI/') || '#',
     });
   });
 
@@ -1074,6 +1128,44 @@ export function parseSubjectDetailsPage(
     const submitted = /submitted|done|completed|evaluated|checked/i.test(rawText);
     const link = $(el).find('a[href]').attr('href') || '';
 
+    // Strip date substrings before scanning for marks so DD/MM/YYYY is never mistaken for fractions
+    const textWithoutDates = rawText
+      .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, ' ')
+      .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b/g, ' ');
+
+    let marks: string | undefined;
+    const labeledMarks = textWithoutDates.match(
+      /\b(?:marks?|score|obtained)\s*[:\-]?\s*(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)/i,
+    );
+    if (labeledMarks) {
+      marks = labeledMarks[1].replace(/\s*\/\s*/, ' / ');
+    } else {
+      const badgeOrCellTexts = isRow
+        ? tds!.map((__, td) => clean($(td).text())).get()
+        : $(el)
+            .find('.badge, .label, span, small')
+            .map((__, node) => clean($(node).text()))
+            .get();
+
+      for (const cellText of badgeOrCellTexts) {
+        const cleanedCell = cellText
+          .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, '')
+          .trim();
+        const frac = cleanedCell.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+        if (frac) {
+          marks = `${frac[1]} / ${frac[2]}`;
+          break;
+        }
+      }
+
+      if (!marks) {
+        const inlineFrac = textWithoutDates.match(/\b(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\b/);
+        if (inlineFrac) {
+          marks = `${inlineFrac[1]} / ${inlineFrac[2]}`;
+        }
+      }
+    }
+
     assignments.push({
       id: `${subjectShort}-asg-${idx}`,
       subjectShort,
@@ -1081,9 +1173,8 @@ export function parseSubjectDetailsPage(
       assignedDate: dates[0] || '',
       dueDate: dates[1] || dates[0] || '',
       status: submitted ? 'Submitted' : 'Pending',
-      downloadUrl: link && !link.startsWith('javascript:')
-        ? new URL(link, 'https://student.cgc.ac.in/AcademicDash/StudentUI/').toString()
-        : undefined,
+      ...(marks ? { marks } : {}),
+      downloadUrl: safePortalHref(link, 'https://student.cgc.ac.in/AcademicDash/StudentUI/'),
     });
   });
 
@@ -1187,7 +1278,7 @@ export function parseNotices(html: string): NoticeItem[] {
       title,
       date,
       category: 'Portal',
-      downloadUrl: link && !link.startsWith('javascript:') ? new URL(link, 'https://student.cgc.ac.in/').toString() : undefined,
+      downloadUrl: safePortalHref(link, 'https://student.cgc.ac.in/'),
     });
   });
   return items;

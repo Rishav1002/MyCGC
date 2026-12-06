@@ -38,6 +38,18 @@ export function getIstNowParts(now: Date = new Date()): {
   };
 }
 
+/**
+ * Derives the default semester start date from the current IST date:
+ * - Jul 15 for Jul–Dec (odd semester)
+ * - Jan 10 for Jan–Jun (even semester)
+ */
+export function getDefaultSemesterStart(now: Date = new Date()): string {
+  const ist = new Date(now.getTime() + 330 * 60 * 1000);
+  const year = ist.getUTCFullYear();
+  const month = ist.getUTCMonth() + 1;
+  return month >= 7 ? `${year}-07-15` : `${year}-01-10`;
+}
+
 /** Counts dates in [semesterStart .. endIso] missing from dateLogs. */
 export function countMissingDates(
   dateLogs: Record<string, LectureLogEntry[]>,
@@ -101,12 +113,12 @@ export function computeAttendanceStats(
 ): AttendanceStats {
   const safeGoal = Math.min(100, Math.max(1, goalPct));
   const pct = total > 0 ? (present / total) * 100 : 0;
-  const g = safeGoal / 100;
-  const safeToSkip = pct >= safeGoal ? Math.max(0, Math.floor((present - g * total) / g)) : 0;
+  const safeToSkip =
+    pct >= safeGoal ? Math.max(0, Math.floor((100 * present - safeGoal * total) / safeGoal)) : 0;
   const mustAttend =
     pct >= safeGoal || safeGoal >= 100
       ? 0
-      : Math.max(0, Math.ceil((g * total - present) / (1 - g)));
+      : Math.max(0, Math.ceil((safeGoal * total - 100 * present) / (100 - safeGoal)));
 
   let status: AttendanceStatus = 'critical';
   if (pct >= safeGoal + 5) status = 'safe';

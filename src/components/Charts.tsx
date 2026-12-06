@@ -54,12 +54,21 @@ export function RingGauge({
     transition: 'stroke-dashoffset 480ms cubic-bezier(0.22, 1, 0.36, 1)',
   } as CSSProperties;
 
+  const ringLabel = `Attendance ${formatPct(clamped, decimals)}%`;
+
   return (
     <div
       className="relative inline-flex items-center justify-center shrink-0"
       style={{ width: size, height: size }}
     >
-      <svg width={size} height={size} className="-rotate-90">
+      <svg
+        width={size}
+        height={size}
+        className="-rotate-90"
+        role="img"
+        aria-label={ringLabel}
+      >
+        <title>{ringLabel}</title>
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -219,7 +228,10 @@ export function SubjectBarChart({
               viewBox={`0 0 ${width} ${height}`}
               style={{ minWidth: `${Math.max(460, filtered.length * 44)}px` }}
               className="w-full h-auto overflow-visible select-none"
+              role="img"
+              aria-label={`Subject-wise attendance chart for ${filtered.length} subjects against ${goalPct}% target`}
             >
+              <title>{`Subject-wise attendance chart (${filtered.length} subjects, target ${goalPct}%)`}</title>
               {yTicks.map((tick) => {
                 const y = pad.top + plotH * (1 - tick / 100);
                 return (
@@ -569,6 +581,8 @@ export function TrendAreaChart({
         data-no-tab-swipe
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-auto overflow-visible select-none touch-pan-y"
+        role="img"
+        aria-label={`${title} trend over ${sliced.length} days, currently ${active ? formatPct(active.pt.pct) : 0}% against ${goalPct}% target`}
         onMouseLeave={() => setHoverIdx(null)}
         onTouchStart={(e) => {
           if (e.touches[0]) scrubAtClientX(e.touches[0].clientX, e.currentTarget);
@@ -577,6 +591,7 @@ export function TrendAreaChart({
           if (e.touches[0]) scrubAtClientX(e.touches[0].clientX, e.currentTarget);
         }}
       >
+        <title>{`${title} (${sliced.length} days, current ${active ? formatPct(active.pt.pct) : 0}%)`}</title>
         <defs>
           <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#F08A38" stopOpacity={isDark ? 0.38 : 0.34} />

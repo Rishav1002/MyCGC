@@ -19,6 +19,7 @@ import {
 import { deriveSubjectsAndTrend } from '@/lib/attendance-math';
 import { createDemoSnapshot } from '@/lib/demo-data';
 import { MyCgcLogo } from '@/components/Logo';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 interface TourModalProps {
   open: boolean;
@@ -133,20 +134,25 @@ function shortDateLabel(iso: string): string {
 }
 
 export function TourModal({ open, onClose }: TourModalProps) {
+  if (!open) return null;
+  return <TourModalDialog onClose={onClose} />;
+}
+
+function TourModalDialog({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState<'next' | 'prev'>('next');
   const [attSource, setAttSource] = useState<'live' | 'erp'>('live');
   const [progRange, setProgRange] = useState<'All' | '14d' | '7d'>('All');
   const [scrubIdx, setScrubIdx] = useState(2);
   const [tourLogIdx, setTourLogIdx] = useState(0);
-  const [chartReplayKey, setChartReplayKey] = useState(0);
-  const [sims, setSims] = useState<Record<string, { p: number; a: number }>>({});
+  const [chartReplayKey, setChartReplayKey] = useState(1);
 
   const scrubRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, dialogRef, onClose);
 
   // Share the exact same demo dataset used by "Try Live Demo" (zero duplicate fixtures)
   const sharedDemo = useMemo(() => {
-    if (!open) return null;
     const snap = createDemoSnapshot();
     const derived = deriveSubjectsAndTrend(snap);
     const baseSubjects = derived.subjects.slice(0, 2);
@@ -159,29 +165,19 @@ export function TourModal({ open, onClose }: TourModalProps) {
       erpPresent,
       erpTotal,
     };
-  }, [open]);
+  }, []);
+
+  const [sims, setSims] = useState<Record<string, { p: number; a: number }>>(() => {
+    const init: Record<string, { p: number; a: number }> = {};
+    sharedDemo.baseSubjects.forEach((s, idx) => {
+      init[s.shortCode] = idx === 0 ? { p: 0, a: 1 } : { p: 1, a: 0 };
+    });
+    return init;
+  });
 
   useEffect(() => {
-    if (!open) return;
-    setStep(0);
-    setDir('next');
-    setChartReplayKey((k) => k + 1);
-    if (sharedDemo?.baseSubjects.length) {
-      const init: Record<string, { p: number; a: number }> = {};
-      sharedDemo.baseSubjects.forEach((s, idx) => {
-        init[s.shortCode] = idx === 0 ? { p: 0, a: 1 } : { p: 1, a: 0 };
-      });
-      setSims(init);
-    }
-  }, [open, sharedDemo]);
-
-  useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === 'ArrowRight') {
+      if (e.key === 'ArrowRight') {
         setStep((prev) => {
           if (prev >= TOUR_STEPS.length - 1) return prev;
           setDir('next');
@@ -197,7 +193,7 @@ export function TourModal({ open, onClose }: TourModalProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, []);
 
   const demoLogDays = useMemo(() => {
     const logs = sharedDemo?.snap.dateLogs ?? {};
@@ -274,8 +270,6 @@ export function TourModal({ open, onClose }: TourModalProps) {
       };
     });
   }, [sharedDemo, progRange]);
-
-  if (!open || !sharedDemo) return null;
 
   const current = TOUR_STEPS[step];
   const isFirst = step === 0;
@@ -372,7 +366,10 @@ export function TourModal({ open, onClose }: TourModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="tour-modal-pop glass-popover w-full max-w-[540px] h-[510px] sm:h-[470px] max-h-[90dvh] p-5 sm:p-6 flex flex-col justify-between">
+      <div
+        ref={dialogRef}
+        className="tour-modal-pop glass-popover w-full max-w-[540px] h-[510px] sm:h-[470px] max-h-[90dvh] p-5 sm:p-6 flex flex-col justify-between"
+      >
         {/* Brand Top Bar */}
         <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-rule)] shrink-0">
           <div className="flex items-center gap-2.5">

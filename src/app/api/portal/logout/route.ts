@@ -3,6 +3,6 @@ import { clearSessionCookie, NO_STORE_HEADERS } from '@/lib/erp/session';
 
 export async function POST(req: Request) {
   const res = NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
-  clearSessionCookie(res, req);
+  await clearSessionCookie(res, req);
   return res;
 }

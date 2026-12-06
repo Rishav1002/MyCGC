@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import {
   Building2,
   ExternalLink,
@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { MyCgcLogo } from '@/components/Logo';
+import { useFocusTrap } from '@/hooks/useFocusTrap';
 
 interface LegalPrivacySheetProps {
   open: boolean;
@@ -23,17 +24,8 @@ interface LegalPrivacySheetProps {
  * Concise, human-readable architecture & disclaimer with zero filler.
  */
 export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(open, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -47,11 +39,14 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="tour-modal-pop glass-popover w-full max-w-[520px] max-h-[86dvh] flex flex-col overflow-hidden">
+      <div
+        ref={dialogRef}
+        className="tour-modal-pop glass-popover w-full max-w-[520px] max-h-[86dvh] flex flex-col overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[var(--border-rule)] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <MyCgcLogo size={28} />
+            <MyCgcLogo size={40} />
             <div className="min-w-0">
               <h2 className="font-display text-sm font-bold text-[var(--text-ink)] leading-tight">
                 Privacy &amp; Legal
@@ -95,9 +90,10 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
                 <span>Encrypted Session Cookie</span>
               </div>
               <p className="text-[11.5px] leading-relaxed text-[var(--text-mute)]">
-                When you sign in, an AES-256-GCM encrypted{' '}
-                <code className="font-mono text-[10.5px]">HttpOnly</code> cookie stays strictly
-                in your browser so background syncs work without re-entering credentials.
+                Only your upstream ERP session cookies (never your password) are sealed with
+                AES-256-GCM inside a cookie-only{' '}
+                <code className="font-mono text-[10.5px]">HttpOnly</code> session so syncs work
+                without exposing tokens to page JavaScript.
               </p>
             </div>
 
@@ -107,7 +103,7 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
                 <span>On-Device Offline Cache</span>
               </div>
               <p className="text-[11.5px] leading-relaxed text-[var(--text-mute)]">
-                Attendance history, timetable, and exam pass details are cached locally in
+                Attendance History, Timetable and Exam details are cached locally in
                 IndexedDB on your device for instant startup and offline viewing.
               </p>
             </div>
@@ -120,9 +116,9 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
               <span>Unofficial Portal Interface</span>
             </div>
             <p className="leading-relaxed text-[var(--text-mute)]">
-              My CGC is an independent student-built UI layer for the CGC University, Mohali ERP
+              My CGC is an independent student-built UI layer for the CGC University ERP
               Portal and is not officially affiliated with or endorsed by CGC University. All
-              official submissions, fee payments, and formal records remain governed by{' '}
+              Official Submissions, Fee Payments and Formal Records remain governed by{' '}
               <a
                 href="https://student.cgc.ac.in"
                 target="_blank"

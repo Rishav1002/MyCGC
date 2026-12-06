@@ -19,13 +19,11 @@ import { applyDocumentTheme } from '@/lib/theme';
 import {
   loadCachedSnapshot,
   loadRememberedStudentId,
-  loadSealedSessionToken,
   loadSettings,
   saveCachedDateLogs,
   saveCachedSnapshot,
   saveLastFullSyncAt,
   saveRememberedStudentId,
-  saveSealedSessionToken,
 } from '@/lib/storage';
 import type { PortalSnapshot, ThemeMode } from '@/types/portal';
 
@@ -49,21 +47,28 @@ export default function ErpLoginPage() {
 
   useEffect(() => {
     document.title = 'My CGC - Sign In';
+    const params = new URLSearchParams(window.location.search);
+    const skipAutoRedirect = params.has('switch') || params.has('reauth');
+
     const rememberedId = loadRememberedStudentId();
-    if (rememberedId) {
-      setUsername(rememberedId);
-    }
-
     const s = loadSettings();
-    setTheme(s.theme);
 
-    void Promise.all([loadCachedSnapshot(), loadSealedSessionToken()]).then(
-      ([snap, token]) => {
-        if (snap?.mode === 'live' && s.autoRefreshOnOpen && token) {
+    void loadCachedSnapshot().then(async (snap) => {
+      if (rememberedId) {
+        setUsername(rememberedId);
+      }
+      setTheme(s.theme);
+
+      if (!skipAutoRedirect && snap?.mode === 'live' && s.autoRefreshOnOpen) {
+        const res = await fetch('/api/portal/verify', {
+          method: 'GET',
+          credentials: 'same-origin',
+        }).catch(() => null);
+        if (res?.ok) {
           router.replace('/');
         }
-      },
-    );
+      }
+    });
   }, [router]);
 
   useEffect(() => {
@@ -104,7 +109,6 @@ export default function ErpLoginPage() {
       });
       const data = (await res.json()) as {
         snapshot?: PortalSnapshot;
-        sessionToken?: string;
         error?: string;
       };
       if (!res.ok || !data.snapshot) {
@@ -112,7 +116,6 @@ export default function ErpLoginPage() {
       }
 
       saveRememberedStudentId(remember ? id : null);
-      await saveSealedSessionToken(data.sessionToken ?? null, remember);
       await saveCachedDateLogs(data.snapshot.dateLogs);
       await saveCachedSnapshot(data.snapshot);
       saveLastFullSyncAt(data.snapshot.syncedAt);
@@ -230,7 +233,7 @@ export default function ErpLoginPage() {
                   onChange={(e) => setRemember(e.target.checked)}
                   className="h-4 w-4 accent-[var(--brand-spine)] rounded shrink-0"
                 />
-                <span>Remember credentials on this device only</span>
+                <span>Keep me signed in on this device</span>
               </label>
 
               {error && (
@@ -277,14 +280,14 @@ export default function ErpLoginPage() {
             </form>
           )}
 
-          <div className="pt-4 border-t border-[var(--border-rule)] flex items-start justify-between gap-3 text-xs text-[var(--text-mute)]">
+          <div className="pt-4 border-t border-[var(--border-rule)] flex items-start justify-between gap-3 text-[10px] text-[var(--text-mute)]">
             <div className="flex items-start gap-2.5 min-w-0">
               <ShieldCheck
-                className="h-4 w-4 shrink-0 mt-0.5"
+                className="h-5 w-5 shrink-0 mt-0.5"
                 style={{ color: 'var(--status-safe)' }}
               />
-              <span className="leading-relaxed">
-                Encrypted HTTPS session with student.cgc.ac.in. Passwords are never saved.
+              <span className="leading-tight">
+                Encrypted HttpOnly ERP session  <br/> Passwords are never saved.
               </span>
             </div>
             <button

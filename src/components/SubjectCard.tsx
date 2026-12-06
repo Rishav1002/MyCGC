@@ -62,7 +62,6 @@ export function SubjectCard({
   overallPresent = 0,
   overallTotal = 0,
   overallPortalPct = 0,
-  animateKey,
   simDelta,
   onSimDelta,
 }: SubjectCardProps) {

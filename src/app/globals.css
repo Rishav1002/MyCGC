@@ -202,10 +202,6 @@ h1, h2, h3, .font-display {
   border-color: var(--border-strong);
 }
 
-.spine-chip {
-  border-radius: 9999px;
-}
-
 /* Airy Light Frosted Top Bar */
 .glass-topbar {
   background: var(--topbar-bg);
@@ -257,6 +253,12 @@ h1, h2, h3, .font-display {
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 2px 14px rgba(10, 14, 24, 0.14);
   border-radius: 26px;
+}
+
+.dock-safe-frame {
+  padding-bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
 }
 
 /* Floating Smoked Liquid-Glass Capsule Dock */
@@ -331,12 +333,6 @@ html.dark .glass-popover {
 .dock-pill[data-active='true'] .dock-pill-label,
 .dock-pill[data-preview='true'] .dock-pill-label {
   opacity: 1;
-}
-
-/* Hide browser-native Edge/IE password reveal eye so custom toggle never doubles up */
-input[type='password']::-ms-reveal,
-input[type='password']::-ms-clear {
-  display: none;
 }
 
 /* Numeric input spin-button reset for Attendance Target */
@@ -512,13 +508,9 @@ input[type='password']::-ms-clear {
   }
 }
 
-/* Popover Enter / Exit Choreography */
+/* Popover Enter Choreography */
 .popover-enter {
   animation: popoverIn 180ms var(--ease-pop) forwards;
-}
-
-.popover-exit {
-  animation: popoverOut 130ms ease-in forwards;
 }
 
 @keyframes popoverIn {
@@ -529,17 +521,6 @@ input[type='password']::-ms-clear {
   to {
     opacity: 1;
     transform: scale(1) translate3d(0, 0, 0);
-  }
-}
-
-@keyframes popoverOut {
-  from {
-    opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.96) translate3d(0, -4px, 0);
   }
 }
 
@@ -672,7 +653,6 @@ input[type='password']::-ms-clear {
   .tab-enter-next,
   .tab-enter-prev,
   .popover-enter,
-  .popover-exit,
   .whatif-strip-enter,
   .reveal-card,
   .animate-ring-sweep,
@@ -683,11 +663,19 @@ input[type='password']::-ms-clear {
   .skeleton-block::after,
   .dock-pill,
   .dock-pill-grid,
-  .dock-pill-label {
+  .dock-pill-label,
+  .liquid-wave-flow,
+  .liquid-wave-flow-slow,
+  .wave-svg-a,
+  .wave-svg-b {
     animation: none !important;
     transition: none !important;
     transform: none !important;
     opacity: 1 !important;
+  }
+  .liquid-indeterminate-fill {
+    animation: none !important;
+    clip-path: inset(0 35% 0 0) !important;
   }
 }
 
@@ -750,6 +738,66 @@ input[type='password']::-ms-clear {
   stroke-dasharray: 620;
   stroke-dashoffset: 0;
   animation: tourCurveDraw 850ms var(--ease-ui) forwards;
+}
+
+/* Liquid Orange Water-Fill Sync Animation */
+@keyframes liquidWaveFlow {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes liquidIndeterminateClip {
+  0% {
+    clip-path: inset(0 78% 0 0);
+  }
+  50% {
+    clip-path: inset(0 24% 0 0);
+  }
+  100% {
+    clip-path: inset(0 16% 0 0);
+  }
+}
+
+.liquid-wave-flow {
+  animation: liquidWaveFlow 1.8s linear infinite;
+}
+
+.liquid-wave-flow-slow {
+  animation: liquidWaveFlow 2.6s linear infinite reverse;
+}
+
+.liquid-indeterminate-fill {
+  animation: liquidIndeterminateClip 2.2s var(--ease-ui) infinite alternate;
+}
+
+@keyframes liquidWaveA {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes liquidWaveB {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.wave-svg-a {
+  animation: liquidWaveA 2.2s linear infinite;
+}
+
+.wave-svg-b {
+  animation: liquidWaveB 3.1s linear infinite;
 }
 
 
