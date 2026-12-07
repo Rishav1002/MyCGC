@@ -24,7 +24,6 @@ import {
   SIDEBAR_COLLAPSED_STORAGE_KEY,
 } from '@/components/nav/DesktopSidebar';
 import { DesktopTopBar } from '@/components/nav/DesktopTopBar';
-import { NotificationsPopover } from '@/components/NotificationsPopover';
 import { PortalHeader } from '@/components/PortalHeader';
 import { DashboardSkeleton } from '@/components/Skeletons';
 import { TodayView } from '@/components/TodayView';
@@ -70,6 +69,13 @@ const TourModal = dynamic(
 const LegalPrivacySheet = dynamic(
   () =>
     import('@/components/LegalPrivacySheet').then((m) => m.LegalPrivacySheet),
+  { ssr: false },
+);
+const NotificationsPopover = dynamic(
+  () =>
+    import('@/components/NotificationsPopover').then(
+      (m) => m.NotificationsPopover,
+    ),
   { ssr: false },
 );
 
@@ -597,17 +603,19 @@ export function PortalShell() {
           onToggleTheme={toggleLightDark}
         />
 
-        <NotificationsPopover
-          open={notifOpen}
-          panelRef={notifPanelRef}
-          onClose={closeNotifications}
-          onNavigate={navigateTo}
-          unreadCount={unreadNotificationCount}
-          pendingFees={pendingFees}
-          belowGoalSubjects={belowGoalSubjects}
-          attendanceGoal={settings.attendanceGoal}
-          snapshot={snapshot}
-        />
+        {notifOpen && (
+          <NotificationsPopover
+            open={notifOpen}
+            panelRef={notifPanelRef}
+            onClose={closeNotifications}
+            onNavigate={navigateTo}
+            unreadCount={unreadNotificationCount}
+            pendingFees={pendingFees}
+            belowGoalSubjects={belowGoalSubjects}
+            attendanceGoal={settings.attendanceGoal}
+            snapshot={snapshot}
+          />
+        )}
 
         {/* Main Scrollable Content */}
         <main

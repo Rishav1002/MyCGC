@@ -7,6 +7,7 @@ import {
   fetchWithJar,
   isErpAuthRedirect,
   loginToCgcPortal,
+  withErpSession,
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
@@ -96,7 +97,7 @@ function okJsonRes<T extends { status: number; url: string; text: string }>(res:
 
 async function expiredSessionResponse(req: Request): Promise<NextResponse> {
   const res = NextResponse.json(
-    { error: 'Session expired. Please sign in again.' },
+    { error: 'Session expired. Sign in again' },
     { status: 401, headers: NO_STORE_HEADERS },
   );
   await clearSessionCookie(res, req);
@@ -119,7 +120,14 @@ export async function POST(req: Request) {
     let jar: CookieJar;
     let landingUrl = `${BASE}/Dashboard.aspx`;
     let studentId: string;
+    let sessionPassword: string;
     let rememberSession: boolean;
+    let sessionRefreshed = false;
+    let dashRes: Awaited<ReturnType<typeof fetchWithJar>>;
+
+    const explicitLogin = Boolean(explicitCreds);
+    const syncMode: 'quick' | 'full' = !explicitLogin && body?.mode === 'quick' ? 'quick' : 'full';
+    syncModeForLog = syncMode;
 
     if (explicitCreds) {
       const ip =
@@ -155,7 +163,16 @@ export async function POST(req: Request) {
       jar = loginResult.jar;
       landingUrl = loginResult.landingUrl;
       studentId = explicitCreds.username;
+      sessionPassword = explicitCreds.password;
       rememberSession = body?.remember !== false;
+      dashRes = await fetchWithJar(
+        jar,
+        landingUrl.includes('Dashboard') ? landingUrl : `${BASE}/Dashboard.aspx`,
+        { headers: { Referer: 'https://login.cgc.ac.in/' } },
+      );
+      if (isErpAuthRedirect(dashRes)) {
+        throw new ErpError('CGC ERP dashboard did not load cleanly. Please retry.', 502);
+      }
     } else {
       existingSession = await readSessionFromRequest(req);
       if (!existingSession) {
@@ -167,32 +184,22 @@ export async function POST(req: Request) {
         });
         return expiredSessionResponse(req);
       }
-      jar = CookieJar.fromSerialized(existingSession.cookies);
       studentId = existingSession.studentId;
+      sessionPassword = existingSession.password;
       rememberSession = existingSession.remember;
-    }
 
-    const explicitLogin = Boolean(explicitCreds);
-    const syncMode: 'quick' | 'full' = !explicitLogin && body?.mode === 'quick' ? 'quick' : 'full';
-    syncModeForLog = syncMode;
-
-    const dashRes = await fetchWithJar(
-      jar,
-      landingUrl.includes('Dashboard') ? landingUrl : `${BASE}/Dashboard.aspx`,
-      { headers: { Referer: explicitLogin ? 'https://login.cgc.ac.in/' : `${BASE}/Dashboard.aspx` } },
-    );
-    if (isErpAuthRedirect(dashRes)) {
-      if (!explicitLogin) {
-        logErpEvent({
-          route: '/api/portal/sync',
-          syncMode,
-          status: 401,
-          errorCode: 'AUTH_REDIRECT',
-          durationMs: Date.now() - startedAt,
+      const sessionRun = await withErpSession(existingSession, async (activeJar) => {
+        const res = await fetchWithJar(activeJar, `${BASE}/Dashboard.aspx`, {
+          headers: { Referer: `${BASE}/Dashboard.aspx` },
         });
-        return expiredSessionResponse(req);
-      }
-      throw new ErpError('CGC ERP dashboard did not load cleanly. Please retry.', 502);
+        return {
+          result: { dashRes: res, activeJar },
+          authExpired: isErpAuthRedirect(res),
+        };
+      });
+      jar = sessionRun.data.activeJar;
+      dashRes = sessionRun.data.dashRes;
+      sessionRefreshed = sessionRun.refreshed;
     }
 
     const dash = parseDashboard(dashRes.text);
@@ -863,11 +870,12 @@ export async function POST(req: Request) {
       { snapshot, syncMode, moduleStatus },
       { headers: NO_STORE_HEADERS },
     );
-    if (explicitLogin || jar.isDirty()) {
+    if (explicitLogin || sessionRefreshed || jar.isDirty()) {
       await attachSessionCookie(
         res,
         {
           studentId,
+          password: sessionPassword,
           cookies: jar.serialize(),
           issuedAt: explicitLogin ? Date.now() : (existingSession?.issuedAt ?? Date.now()),
           remember: rememberSession,
@@ -893,6 +901,9 @@ export async function POST(req: Request) {
       errorCode: classifyErpError(err),
       durationMs: Date.now() - startedAt,
     });
+    if (err instanceof ErpError && err.status === 401) {
+      return expiredSessionResponse(req);
+    }
     if (err instanceof ErpError) {
       return NextResponse.json(
         { error: err.message },

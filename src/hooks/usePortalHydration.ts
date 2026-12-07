@@ -72,11 +72,7 @@ export function usePortalHydration({
         return;
       }
 
-      const [savedSnapshot, cachedLogs] = await Promise.all([
-        loadCachedSnapshot(),
-        loadCachedDateLogs(),
-      ]);
-
+      const savedSnapshot = await loadCachedSnapshot();
       if (cancelled) return;
       setSettings(savedSettings);
 
@@ -85,16 +81,15 @@ export function usePortalHydration({
         return;
       }
 
-      const activeSnap: PortalSnapshot = {
+      const initialSnap: PortalSnapshot = {
         ...savedSnapshot,
         facultyBySubject: mergeFacultyMaps(
           loadCachedFacultyMap(),
           savedSnapshot.facultyBySubject,
           savedSnapshot.identity.name,
         ),
-        dateLogs: { ...savedSnapshot.dateLogs, ...cachedLogs },
       };
-      setSnapshot(activeSnap);
+      setSnapshot(initialSnap);
       setHydrated(true);
 
       let justLoggedInFlag = false;
@@ -110,6 +105,23 @@ export function usePortalHydration({
         if (syncEpochRef.current === 0) {
           triggerEntranceReplay(activePageRef.current);
         }
+      }
+
+      // Hydrate large IndexedDB dateLogs and trigger background refresh after first paint
+      const cachedLogs = await loadCachedDateLogs();
+      if (cancelled) return;
+
+      const mergedLogs = { ...initialSnap.dateLogs, ...cachedLogs };
+      const activeSnap: PortalSnapshot = {
+        ...initialSnap,
+        dateLogs: mergedLogs,
+      };
+      if (Object.keys(cachedLogs).length > 0) {
+        setSnapshot((prev) =>
+          prev
+            ? { ...prev, dateLogs: { ...prev.dateLogs, ...cachedLogs } }
+            : prev,
+        );
       }
 
       if (autoSyncedOnMountRef.current) return;

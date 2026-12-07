@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import {
-  CookieJar,
   ErpError,
   extractHiddenInputs,
   fetchWithJar,
   isErpAuthRedirect,
+  withErpSession,
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
@@ -42,7 +42,7 @@ function buildAttendanceForm(
 
 async function expiredResponse(req: Request): Promise<NextResponse> {
   const res = NextResponse.json(
-    { error: 'Session expired. Please sign in again.' },
+    { error: 'Session expired. Sign in again' },
     { status: 401, headers: NO_STORE_HEADERS },
   );
   await clearSessionCookie(res, req);
@@ -80,19 +80,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ logs: {}, failedDates: [] }, { headers: NO_STORE_HEADERS });
     }
 
-    const jar = CookieJar.fromSerialized(session.cookies);
-    const attGet = await fetchWithJar(jar, ATTENDANCE_URL, {
-      headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
-    });
-    if (isErpAuthRedirect(attGet)) {
-      logErpEvent({
-        route: '/api/portal/attendance-batch',
-        status: 401,
-        errorCode: 'AUTH_REDIRECT',
-        durationMs: Date.now() - startedAt,
+    const sessionRun = await withErpSession(session, async (activeJar) => {
+      const res = await fetchWithJar(activeJar, ATTENDANCE_URL, {
+        headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
       });
-      return expiredResponse(req);
-    }
+      return {
+        result: { attGet: res, activeJar },
+        authExpired: isErpAuthRedirect(res),
+      };
+    });
+    const jar = sessionRun.data.activeJar;
+    const attGet = sessionRun.data.attGet;
     if (!isValidAttendancePageHtml(attGet.text)) {
       if (attGet.status === 200) {
         logErpEvent({
@@ -209,7 +207,7 @@ export async function POST(req: Request) {
     }
 
     const out = NextResponse.json({ logs, failedDates }, { headers: NO_STORE_HEADERS });
-    if (jar.isDirty()) {
+    if (sessionRun.refreshed || jar.isDirty()) {
       await attachSessionCookie(
         out,
         { ...session, cookies: jar.serialize() },
@@ -230,6 +228,9 @@ export async function POST(req: Request) {
       errorCode: classifyErpError(err),
       durationMs: Date.now() - startedAt,
     });
+    if (err instanceof ErpError && err.status === 401) {
+      return expiredResponse(req);
+    }
     if (err instanceof ErpError) {
       return NextResponse.json(
         { error: err.message },

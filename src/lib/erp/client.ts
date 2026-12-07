@@ -441,3 +441,48 @@ export async function loginToCgcPortal(username: string, password: string): Prom
   const landingUrl = assertSafeCgcUrl(safeRedirectTarget, 'https://login.cgc.ac.in/').toString();
   return { jar, landingUrl };
 }
+
+export interface ErpSessionRunResult<T> {
+  data: T;
+  cookies: SerializedCookie[];
+  refreshed: boolean;
+  cookiesDirty: boolean;
+}
+
+/**
+ * Runs an ERP workflow with the hydrated `CookieJar` first (zero redundant logins).
+ * If IIS expired the upstream ~20m session, silently re-authenticates once via
+ * `loginToCgcPortal`, retries `fn` with the fresh jar, and returns refreshed cookies.
+ */
+export async function withErpSession<T>(
+  session: {
+    studentId: string;
+    password: string;
+    cookies: SerializedCookie[];
+  },
+  fn: (jar: CookieJar) => Promise<{ result: T; authExpired: boolean }>,
+): Promise<ErpSessionRunResult<T>> {
+  const jar = CookieJar.fromSerialized(session.cookies);
+  const first = await fn(jar);
+  if (!first.authExpired) {
+    return {
+      data: first.result,
+      cookies: jar.serialize(),
+      refreshed: false,
+      cookiesDirty: jar.isDirty(),
+    };
+  }
+
+  const freshLogin = await loginToCgcPortal(session.studentId, session.password);
+  const second = await fn(freshLogin.jar);
+  if (second.authExpired) {
+    throw new ErpError('Session expired. Sign in again', 401);
+  }
+
+  return {
+    data: second.result,
+    cookies: freshLogin.jar.serialize(),
+    refreshed: true,
+    cookiesDirty: true,
+  };
+}

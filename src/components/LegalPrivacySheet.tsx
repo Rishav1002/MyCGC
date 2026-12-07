@@ -72,13 +72,13 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
           <div className="spine-inset border border-[var(--border-subtle)] p-3.5 space-y-2">
             <div className="flex items-center gap-2 font-bold text-[var(--text-ink)]">
               <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--status-safe)' }} />
-              <span>Zero Password Database</span>
+              <span>Zero-Database Architecture</span>
             </div>
             <p className="leading-relaxed text-[var(--text-mute)]">
               My CGC has no user database and never logs your Student ID or password. Your
-              credentials are sent over HTTPS directly to{' '}
+              credentials are sent over HTTPS to{' '}
               <span className="font-semibold text-[var(--text-ink)]">student.cgc.ac.in</span>{' '}
-              to fetch your live portal session.
+              only to authenticate and silently refresh your live portal session.
             </p>
           </div>
 
@@ -87,13 +87,14 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
             <div className="spine-inset border border-[var(--border-subtle)] p-3.5 space-y-1.5">
               <div className="flex items-center gap-1.5 font-bold text-[var(--text-ink)]">
                 <Lock className="h-3.5 w-3.5 text-[var(--brand-spine)] shrink-0" />
-                <span>Encrypted Session Cookie</span>
+                <span>30-Day Encrypted Session</span>
               </div>
               <p className="text-[11.5px] leading-relaxed text-[var(--text-mute)]">
-                Only your upstream ERP session cookies (never your password) are sealed with
-                AES-256-GCM inside a cookie-only{' '}
-                <code className="font-mono text-[10.5px]">HttpOnly</code> session so syncs work
-                without exposing tokens to page JavaScript.
+                Your session is sealed with AES-256-GCM (<code className="font-mono text-[10.5px]">HKDF-SHA256</code>) inside an{' '}
+                <code className="font-mono text-[10.5px]">HttpOnly</code> cookie for 30-day
+                stay-logged-in auto-refresh—never readable by page JavaScript,{' '}
+                <code className="font-mono text-[10.5px]">localStorage</code>, or{' '}
+                <code className="font-mono text-[10.5px]">IndexedDB</code>.
               </p>
             </div>
 

@@ -358,7 +358,7 @@ export function usePortalSync({
               onRequireLogin();
             } else {
               setSessionExpiredBanner(true);
-              setSyncBannerError('Session expired. Sign in again to refresh live data.');
+              setSyncBannerError('Session expired. Sign in again');
             }
             return;
           }
@@ -411,7 +411,7 @@ export function usePortalSync({
               }
               sessionDropped = true;
               setSessionExpiredBanner(true);
-              setSyncBannerError('Session expired. Sign in again to sync.');
+              setSyncBannerError('Session expired. Sign in again');
               return;
             }
             if (trackProgress) {
@@ -524,7 +524,7 @@ export function usePortalSync({
         });
         if (res.status === 401) {
           setSessionExpiredBanner(true);
-          setSyncBannerError('Session Expired. Sign in again.');
+          setSyncBannerError('Session expired. Sign in again');
           return;
         }
         if (!res.ok) return;
@@ -564,7 +564,7 @@ export function usePortalSync({
         });
         if (res.status === 401) {
           setSessionExpiredBanner(true);
-          setSyncBannerError('Session Expired. Sign in again.');
+          setSyncBannerError('Session expired. Sign in again');
           return;
         }
         if (!res.ok) {

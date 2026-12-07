@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import {
   assertSafeCgcUrl,
-  CookieJar,
   ErpError,
   fetchWithJar,
   isErpAuthRedirect,
+  withErpSession,
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
@@ -16,6 +16,15 @@ import { classifyErpError, logErpEvent } from '@/lib/erp/telemetry';
 
 const MAX_DOWNLOAD_BYTES = 15 * 1024 * 1024; // 15 MB safety cap
 const ALLOWED_DOWNLOAD_HOSTS = new Set(['student.cgc.ac.in', 'handlers.cgc.ac.in']);
+
+async function expiredDownloadResponse(req: Request): Promise<NextResponse> {
+  const res = NextResponse.json(
+    { error: 'Session expired. Sign in again' },
+    { status: 401, headers: NO_STORE_HEADERS },
+  );
+  await clearSessionCookie(res, req);
+  return res;
+}
 
 /**
  * Authenticated download relay for allowlisted CGC portal attachments (PPT, PDF, DOC, circulars).
@@ -31,12 +40,7 @@ export async function POST(req: Request) {
         errorCode: 'AUTH_REDIRECT',
         durationMs: Date.now() - startedAt,
       });
-      const res = NextResponse.json(
-        { error: 'Session expired. Please sign in again.' },
-        { status: 401, headers: NO_STORE_HEADERS },
-      );
-      await clearSessionCookie(res, req);
-      return res;
+      return expiredDownloadResponse(req);
     }
 
     const body = (await req.json().catch(() => null)) as {
@@ -52,25 +56,22 @@ export async function POST(req: Request) {
     }
 
     const parsed = assertSafeCgcUrl(targetUrl, undefined, ALLOWED_DOWNLOAD_HOSTS);
-    const jar = CookieJar.fromSerialized(session.cookies);
-
-    const fileRes = await fetchWithJar(
-      jar,
-      parsed.toString(),
-      { headers: { Referer: 'https://student.cgc.ac.in/' } },
-      8,
-      MAX_DOWNLOAD_BYTES,
-      ALLOWED_DOWNLOAD_HOSTS,
-    );
-
-    if (isErpAuthRedirect(fileRes)) {
-      const res = NextResponse.json(
-        { error: 'Session expired. Please sign in again.' },
-        { status: 401, headers: NO_STORE_HEADERS },
+    const sessionRun = await withErpSession(session, async (activeJar) => {
+      const res = await fetchWithJar(
+        activeJar,
+        parsed.toString(),
+        { headers: { Referer: 'https://student.cgc.ac.in/' } },
+        8,
+        MAX_DOWNLOAD_BYTES,
+        ALLOWED_DOWNLOAD_HOSTS,
       );
-      await clearSessionCookie(res, req);
-      return res;
-    }
+      return {
+        result: { fileRes: res, activeJar },
+        authExpired: isErpAuthRedirect(res),
+      };
+    });
+    const fileRes = sessionRun.data.fileRes;
+    const jar = sessionRun.data.activeJar;
 
     if (fileRes.status >= 400) {
       return NextResponse.json(
@@ -112,7 +113,7 @@ export async function POST(req: Request) {
         'Content-Disposition': `attachment; filename="${safeFilename}"`,
       },
     });
-    if (jar.isDirty()) {
+    if (sessionRun.refreshed || jar.isDirty()) {
       await attachSessionCookie(out, { ...session, cookies: jar.serialize() }, req);
     }
     logErpEvent({
@@ -129,6 +130,9 @@ export async function POST(req: Request) {
       errorCode: classifyErpError(err),
       durationMs: Date.now() - startedAt,
     });
+    if (err instanceof ErpError && err.status === 401) {
+      return expiredDownloadResponse(req);
+    }
     if (err instanceof ErpError) {
       return NextResponse.json(
         { error: err.message },

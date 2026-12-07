@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import {
-  CookieJar,
   ErpError,
   fetchWithJar,
   isErpAuthRedirect,
+  withErpSession,
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
@@ -31,8 +31,17 @@ export async function GET(req: Request) {
   );
 }
 
+async function expiredVerifyResponse(req: Request): Promise<NextResponse> {
+  const res = NextResponse.json(
+    { error: 'Session expired. Sign in again' },
+    { status: 401, headers: NO_STORE_HEADERS },
+  );
+  await clearSessionCookie(res, req);
+  return res;
+}
+
 /**
- * Live ERP session verification using the sealed HttpOnly session cookies (no re-login).
+ * Live ERP session verification with transparent auto-refresh if upstream IIS expired.
  */
 export async function POST(req: Request) {
   const startedAt = Date.now();
@@ -45,33 +54,20 @@ export async function POST(req: Request) {
         errorCode: 'AUTH_REDIRECT',
         durationMs: Date.now() - startedAt,
       });
-      const res = NextResponse.json(
-        { error: 'Session expired. Please sign in again.' },
-        { status: 401, headers: NO_STORE_HEADERS },
-      );
-      await clearSessionCookie(res, req);
-      return res;
+      return expiredVerifyResponse(req);
     }
 
-    const jar = CookieJar.fromSerialized(session.cookies);
-    const dashRes = await fetchWithJar(jar, 'https://student.cgc.ac.in/Dashboard.aspx', {
-      headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
-    });
-
-    if (isErpAuthRedirect(dashRes)) {
-      logErpEvent({
-        route: '/api/portal/verify',
-        status: 401,
-        errorCode: 'AUTH_REDIRECT',
-        durationMs: Date.now() - startedAt,
+    const sessionRun = await withErpSession(session, async (activeJar) => {
+      const res = await fetchWithJar(activeJar, 'https://student.cgc.ac.in/Dashboard.aspx', {
+        headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
       });
-      const res = NextResponse.json(
-        { error: 'Session expired. Please sign in again.' },
-        { status: 401, headers: NO_STORE_HEADERS },
-      );
-      await clearSessionCookie(res, req);
-      return res;
-    }
+      return {
+        result: { dashRes: res, activeJar },
+        authExpired: isErpAuthRedirect(res),
+      };
+    });
+    const dashRes = sessionRun.data.dashRes;
+    const jar = sessionRun.data.activeJar;
 
     const dash = parseDashboard(dashRes.text);
     if (dashRes.status === 200 && !dash.userName && dash.overallPortalPct === 0) {
@@ -93,7 +89,7 @@ export async function POST(req: Request) {
       { headers: NO_STORE_HEADERS },
     );
 
-    if (jar.isDirty()) {
+    if (sessionRun.refreshed || jar.isDirty()) {
       await attachSessionCookie(out, { ...session, cookies: jar.serialize() }, req);
     }
     logErpEvent({
@@ -110,6 +106,9 @@ export async function POST(req: Request) {
       errorCode: classifyErpError(err),
       durationMs: Date.now() - startedAt,
     });
+    if (err instanceof ErpError && err.status === 401) {
+      return expiredVerifyResponse(req);
+    }
     if (err instanceof ErpError) {
       return NextResponse.json(
         { error: err.message },

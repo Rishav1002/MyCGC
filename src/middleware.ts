@@ -128,6 +128,6 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|icon\\.svg|icon-192\\.png|manifest\\.webmanifest).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|icon.*|sw\\.js|manifest\\.webmanifest).*)',
   ],
 };

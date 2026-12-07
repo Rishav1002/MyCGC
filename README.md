@@ -88,7 +88,7 @@ npm run start
 
 ## Privacy & Disclaimer
 
-Student passwords are never saved, logged, or sealed into cookies or browser storage. After signing in directly against `login.cgc.ac.in`, only the upstream ERP session cookies are sealed on the server with AES-256-GCM (`HKDF-SHA256` key derivation) inside a cookie-only `HttpOnly` session (or stored in Upstash Redis under a revocable 256-bit `sessionId` when configured) and forwarded strictly over HTTPS (`*.cgc.ac.in`) during live sync. No database stores student passwords or academic records, and logging out revokes the session cookie (and Redis key) and clears local browser caches.
+My CGC operates with zero server database and never stores student records or credentials in `localStorage`, `sessionStorage`, or `IndexedDB`. On sign-in, session credentials and upstream ERP cookies are encrypted server-side using AES-256-GCM (`HKDF-SHA256` key derivation from `SESSION_SECRET`) inside a strict `HttpOnly; SameSite=Lax; Secure` cookie (with a 30-day TTL when "Keep me signed in" is enabled, or backed by a revocable 256-bit Upstash Redis session ID when configured). Requests reuse the cached `CGCAuth` cookies first and silently re-authenticate once over HTTPS (`*.cgc.ac.in`) only when the upstream ~20-minute IIS session expires. Logging out immediately revokes the session cookie (and Redis key) and clears local IndexedDB caches.
 
 This is an unofficial student-built read-only dashboard for `student.cgc.ac.in`.
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
@@ -12,10 +13,18 @@ import {
   Sparkles,
   User,
 } from 'lucide-react';
-import { LegalPrivacySheet } from '@/components/LegalPrivacySheet';
 import { MyCgcLogo } from '@/components/Logo';
-import { TourModal } from '@/components/TourModal';
 import { applyDocumentTheme } from '@/lib/theme';
+
+const TourModal = dynamic(
+  () => import('@/components/TourModal').then((m) => m.TourModal),
+  { ssr: false },
+);
+const LegalPrivacySheet = dynamic(
+  () =>
+    import('@/components/LegalPrivacySheet').then((m) => m.LegalPrivacySheet),
+  { ssr: false },
+);
 import {
   loadCachedSnapshot,
   loadRememberedStudentId,
@@ -233,7 +242,7 @@ export default function ErpLoginPage() {
                   onChange={(e) => setRemember(e.target.checked)}
                   className="h-4 w-4 accent-[var(--brand-spine)] rounded shrink-0"
                 />
-                <span>Keep me signed in on this device</span>
+                <span>Keep me signed in for 30 days</span>
               </label>
 
               {error && (
@@ -287,7 +296,7 @@ export default function ErpLoginPage() {
                 style={{ color: 'var(--status-safe)' }}
               />
               <span className="leading-tight">
-                Encrypted HttpOnly ERP session  <br/> Passwords are never saved.
+                30-day AES-256-GCM HttpOnly session <br /> Zero database · Never exposed to page JS.
               </span>
             </div>
             <button
@@ -301,8 +310,10 @@ export default function ErpLoginPage() {
         </div>
       </main>
 
-      <TourModal open={tourOpen} onClose={() => setTourOpen(false)} />
-      <LegalPrivacySheet open={privacyOpen} onClose={() => setPrivacyOpen(false)} />
+      {tourOpen && <TourModal open={tourOpen} onClose={() => setTourOpen(false)} />}
+      {privacyOpen && (
+        <LegalPrivacySheet open={privacyOpen} onClose={() => setPrivacyOpen(false)} />
+      )}
     </div>
   );
 }

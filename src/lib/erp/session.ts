@@ -10,7 +10,8 @@ import { isUpstashConfigured, redisDel, redisGet, redisSetEx } from '@/lib/redis
 
 export const SESSION_COOKIE_NAME = 'cgc_mate_session';
 const PLACEHOLDER_SECRET = 'replace-with-a-random-32-byte-secret';
-const REMEMBER_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+const REMEMBER_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+export const MAX_SESSION_AGE_MS = REMEMBER_TTL_SECONDS * 1000;
 const EPHEMERAL_TTL_SECONDS = 24 * 60 * 60; // 24 hours max for session-only cookie
 const REDIS_SESSION_PREFIX = 'mycgc:sess:v2:';
 
@@ -26,6 +27,7 @@ export interface LoginCredentials {
 
 export interface PortalSessionData {
   studentId: string;
+  password: string;
   cookies: SerializedCookie[];
   issuedAt: number;
   remember: boolean;
@@ -100,13 +102,14 @@ function unsealPayload(token: string): Record<string, unknown> | null {
 function parseSessionObject(parsed: Record<string, unknown> | null): PortalSessionData | null {
   if (!parsed) return null;
   const studentId = typeof parsed.studentId === 'string' ? parsed.studentId.trim() : '';
+  const password = typeof parsed.password === 'string' ? parsed.password : '';
   const issuedAt = typeof parsed.issuedAt === 'number' ? parsed.issuedAt : 0;
   const remember = parsed.remember !== false;
   const rawCookies = Array.isArray(parsed.cookies) ? parsed.cookies : [];
 
-  if (!studentId || !issuedAt || rawCookies.length === 0) return null;
+  if (!studentId || !password || !issuedAt || rawCookies.length === 0) return null;
 
-  const maxAgeMs = (remember ? REMEMBER_TTL_SECONDS : EPHEMERAL_TTL_SECONDS) * 1000;
+  const maxAgeMs = remember ? MAX_SESSION_AGE_MS : EPHEMERAL_TTL_SECONDS * 1000;
   if (Date.now() - issuedAt > maxAgeMs) return null;
 
   const cookies: SerializedCookie[] = [];
@@ -130,12 +133,13 @@ function parseSessionObject(parsed: Record<string, unknown> | null): PortalSessi
   }
   if (!cookies.length) return null;
 
-  return { studentId, cookies, issuedAt, remember };
+  return { studentId, password, cookies, issuedAt, remember };
 }
 
 export function sealSession(data: PortalSessionData): string {
   return sealPayload({
     studentId: data.studentId,
+    password: data.password,
     cookies: data.cookies,
     issuedAt: data.issuedAt,
     remember: data.remember,
