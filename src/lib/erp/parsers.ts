@@ -1114,6 +1114,26 @@ export function parseSubjectDetailsPage(
   });
 
   // 2. Assignments tab (#assign)
+  const assignHeaders: string[] = [];
+  const headerRow = $('#assign thead tr').first().length
+    ? $('#assign thead tr').first()
+    : $('#assign tr')
+        .filter((_, r) => $(r).find('th').length > 0)
+        .first();
+  if (headerRow.length) {
+    headerRow.find('th').each((_, th) => {
+      assignHeaders.push(clean($(th).text()).toLowerCase());
+    });
+  }
+  const totalMarksColIdx = assignHeaders.findIndex((h) =>
+    /\b(?:max(?:imum)?|total|out\s*of)\b.*\b(?:marks?|score|points?)?\b|\bmm\b/i.test(h),
+  );
+  const obtainedMarksColIdx = assignHeaders.findIndex(
+    (h, i) =>
+      i !== totalMarksColIdx &&
+      /\b(?:obt(?:ained)?|scored?|marks?|awarded)\b/i.test(h),
+  );
+
   $('#assign tr, #assign .well, #assign .card').each((idx, el) => {
     const isRow = el.tagName?.toLowerCase() === 'tr';
     if (isRow && $(el).find('th').length) return;
@@ -1129,17 +1149,62 @@ export function parseSubjectDetailsPage(
     const link = $(el).find('a[href]').attr('href') || '';
 
     // Strip date substrings before scanning for marks so DD/MM/YYYY is never mistaken for fractions
-    const textWithoutDates = rawText
-      .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, ' ')
-      .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b/g, ' ');
+    const stripDates = (s: string) =>
+      s
+        .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, ' ')
+        .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b/g, ' ');
+    const textWithoutDates = stripDates(rawText);
 
     let marks: string | undefined;
-    const labeledMarks = textWithoutDates.match(
-      /\b(?:marks?|score|obtained)\s*[:\-]?\s*(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)/i,
-    );
-    if (labeledMarks) {
-      marks = labeledMarks[1].replace(/\s*\/\s*/, ' / ');
-    } else {
+
+    // 2a. Dedicated table columns for Obtained & Total/Max marks
+    if (isRow && tds && (obtainedMarksColIdx >= 0 || totalMarksColIdx >= 0)) {
+      const obtCell =
+        obtainedMarksColIdx >= 0 ? clean(stripDates(tds.eq(obtainedMarksColIdx).text())) : '';
+      const totCell =
+        totalMarksColIdx >= 0 ? clean(stripDates(tds.eq(totalMarksColIdx).text())) : '';
+
+      const combinedFrac = obtCell.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+      if (combinedFrac) {
+        marks = `${combinedFrac[1]}/${combinedFrac[2]}`;
+      } else {
+        const obtNum = obtCell.match(/\b(\d+(?:\.\d+)?)\b/)?.[1];
+        const totNum = totCell.match(/\b(\d+(?:\.\d+)?)\b/)?.[1];
+        if (obtNum && totNum) {
+          marks = `${obtNum}/${totNum}`;
+        } else if (obtNum) {
+          marks = obtNum;
+        }
+      }
+    }
+
+    // 2b. Combined fraction or "Out of X" patterns in row/card text
+    if (!marks) {
+      const outOfPattern = textWithoutDates.match(
+        /\b(?:marks?|score|obtained|scored)?\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(?:out\s*of|\/)\s*(\d+(?:\.\d+)?)\b/i,
+      );
+      if (outOfPattern) {
+        marks = `${outOfPattern[1]}/${outOfPattern[2]}`;
+      }
+    }
+
+    // 2c. Separate labeled obtained & total/max values in text (e.g. "Marks: 18 Total: 20")
+    if (!marks) {
+      const obtLabeled = textWithoutDates.match(
+        /\b(?:obtained|scored|marks?)\s*[:\-]\s*(\d+(?:\.\d+)?)\b/i,
+      );
+      const totLabeled = textWithoutDates.match(
+        /\b(?:total(?:\s*marks?)?|max(?:imum)?(?:\s*marks?)?|out\s*of)\s*[:\-]\s*(\d+(?:\.\d+)?)\b/i,
+      );
+      if (obtLabeled && totLabeled) {
+        marks = `${obtLabeled[1]}/${totLabeled[1]}`;
+      } else if (obtLabeled) {
+        marks = obtLabeled[1];
+      }
+    }
+
+    // 2d. Standalone cell / badge fraction (e.g. "18/20")
+    if (!marks) {
       const badgeOrCellTexts = isRow
         ? tds!.map((__, td) => clean($(td).text())).get()
         : $(el)
@@ -1148,20 +1213,11 @@ export function parseSubjectDetailsPage(
             .get();
 
       for (const cellText of badgeOrCellTexts) {
-        const cleanedCell = cellText
-          .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, '')
-          .trim();
+        const cleanedCell = clean(stripDates(cellText));
         const frac = cleanedCell.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
         if (frac) {
-          marks = `${frac[1]} / ${frac[2]}`;
+          marks = `${frac[1]}/${frac[2]}`;
           break;
-        }
-      }
-
-      if (!marks) {
-        const inlineFrac = textWithoutDates.match(/\b(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\b/);
-        if (inlineFrac) {
-          marks = `${inlineFrac[1]} / ${inlineFrac[2]}`;
         }
       }
     }

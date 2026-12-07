@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Calendar,
   CalendarClock,
@@ -18,6 +19,7 @@ import {
   buildFacultyDirectory,
   getNextRoutineSlot,
   normalizeLectureKind,
+  parseTimeRange,
   resolveFacultyName,
   sanitizeFacultyName,
   toLocalIsoDate,
@@ -143,11 +145,38 @@ export function RoutineView({
     return [...base].sort((a, b) => a.startMins - b.startMins);
   }, [snapshot.weeklyRoutine, selectedDay]);
 
-  // Match attendance logs for selectedDate onto the day's timeline slots
-  const daySlotStatuses = useMemo(() => {
+  const subjectNameByShort = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of snapshot.academic.subjects) {
+      const code = s.shortCode.trim().toUpperCase();
+      if (code && s.fullName && !map.has(code)) {
+        map.set(code, s.fullName);
+      }
+    }
+    for (const s of subjects) {
+      const code = s.shortCode.trim().toUpperCase();
+      if (code && s.fullName && !map.has(code)) {
+        map.set(code, s.fullName);
+      }
+    }
+    for (const s of [...snapshot.weeklyRoutine, ...snapshot.dailyRoutine]) {
+      const code = s.subjectShort.trim().toUpperCase();
+      if (code && s.subjectName && !map.has(code)) {
+        map.set(code, s.subjectName);
+      }
+    }
+    return map;
+  }, [snapshot.academic.subjects, snapshot.weeklyRoutine, snapshot.dailyRoutine, subjects]);
+
+  // Match attendance logs for selectedDate onto the day's timeline slots and normalize extra logs
+  const { timelineItems, hasAnyLog } = useMemo(() => {
     const logs = snapshot.dateLogs[selectedDate] ?? [];
     const used = new Set<number>();
-    const map = new Map<number, 'Present' | 'Absent'>();
+    const items: Array<{
+      key: string;
+      slot: RoutineSlot;
+      markedStatus?: 'Present' | 'Absent';
+    }> = [];
 
     daySlots.forEach((slot, idx) => {
       const code = slot.subjectShort.trim().toUpperCase();
@@ -163,15 +192,58 @@ export function RoutineView({
           (l, li) => !used.has(li) && l.subjectShort.trim().toUpperCase() === code,
         );
       }
+      let markedStatus: 'Present' | 'Absent' | undefined;
       if (mIdx >= 0) {
         used.add(mIdx);
-        map.set(idx, logs[mIdx].status);
+        markedStatus = logs[mIdx].status;
       }
+      items.push({
+        key: `slot-${slot.dayIndex}-${slot.index}-${slot.timeRange}-${slot.subjectShort}-${idx}`,
+        slot,
+        markedStatus,
+      });
     });
 
-    const extraLogs = logs.filter((_, li) => !used.has(li));
-    return { map, extraLogs, hasAnyLog: logs.length > 0 };
-  }, [snapshot.dateLogs, selectedDate, daySlots]);
+    logs.forEach((log, li) => {
+      if (used.has(li)) return;
+      const parsedTime = parseTimeRange(log.timeRange);
+      const codeUpper = log.subjectShort.trim().toUpperCase();
+      const fullName = subjectNameByShort.get(codeUpper) || log.subjectShort;
+      items.push({
+        key: `extra-${log.index}-${log.timeRange}-${log.subjectShort}-${li}`,
+        slot: {
+          index: log.index,
+          dayIndex: selectedDay,
+          dayName: dateMeta.dayName,
+          subjectShort: log.subjectShort,
+          subjectName: fullName,
+          timeRange: log.timeRange,
+          startMins: parsedTime.startMins,
+          endMins: parsedTime.endMins,
+          lectureType: log.lectureType,
+          faculty: log.facultyInitials || '',
+          room: '',
+        },
+        markedStatus: log.status,
+      });
+    });
+
+    items.sort(
+      (a, b) =>
+        (a.slot.startMins > 0 ? a.slot.startMins : 9999) -
+          (b.slot.startMins > 0 ? b.slot.startMins : 9999) ||
+        a.slot.index - b.slot.index,
+    );
+
+    return { timelineItems: items, hasAnyLog: logs.length > 0 };
+  }, [
+    snapshot.dateLogs,
+    selectedDate,
+    daySlots,
+    subjectNameByShort,
+    selectedDay,
+    dateMeta.dayName,
+  ]);
 
   const { live, next } = useMemo(() => {
     if (selectedDate !== todayIso) return { live: null, next: null };
@@ -432,7 +504,7 @@ export function RoutineView({
       </div>
 
       {viewMode === 'cards' ? (
-        daySlots.length === 0 && daySlotStatuses.extraLogs.length === 0 ? (
+        timelineItems.length === 0 ? (
           <div className="spine-card p-7 text-center space-y-3">
             <CalendarDays className="mx-auto h-7 w-7 text-[var(--text-mute)]" />
             <div className="space-y-1">
@@ -461,16 +533,15 @@ export function RoutineView({
           </div>
         ) : (
           <div className="space-y-3">
-            {daySlots.map((slot, idx) => {
+            {timelineItems.map(({ key, slot, markedStatus }, idx) => {
               const isLive = live === slot;
               const isNext = next === slot;
-              const isLast = idx === daySlots.length - 1 && daySlotStatuses.extraLogs.length === 0;
+              const isLast = idx === timelineItems.length - 1;
               const durationMins = Math.max(0, slot.endMins - slot.startMins);
-              const markedStatus = daySlotStatuses.map.get(idx);
               const isSlotEnded =
                 isPastDate || (selectedDate === todayIso && slot.endMins > 0 && slot.endMins <= nowMins);
 
-              const nextSlot = idx < daySlots.length - 1 ? daySlots[idx + 1] : null;
+              const nextSlot = idx < timelineItems.length - 1 ? timelineItems[idx + 1].slot : null;
               const gapMins =
                 nextSlot && slot.endMins > 0 && nextSlot.startMins > 0
                   ? nextSlot.startMins - slot.endMins
@@ -502,7 +573,7 @@ export function RoutineView({
               const facultyDisplay = resolvedFac && resolvedFac !== 'Faculty' ? resolvedFac : '';
 
               return (
-                <div key={`${slot.dayIndex}-${slot.index}-${slot.timeRange}-${slot.subjectShort}`}>
+                <div key={key}>
                   <div className="flex gap-3 items-stretch">
                     {/* Left Timeline Rail */}
                     <div className="w-[48px] sm:w-[54px] shrink-0 flex flex-col items-end pt-3 tnum">
@@ -622,47 +693,7 @@ export function RoutineView({
               );
             })}
 
-            {/* Any extra logged lectures for selectedDate that were outside the weekly template */}
-            {daySlotStatuses.extraLogs.map((log, eIdx) => {
-              const fac = sanitizeFacultyName(
-                resolveFacultyName(log.subjectShort, log.facultyInitials || '', facultyDir),
-              );
-              return (
-                <div key={`extra-${log.index}-${eIdx}`} className="flex gap-3 items-stretch">
-                  <div className="w-[48px] sm:w-[54px] shrink-0 flex flex-col items-end pt-3 tnum">
-                    <span className="text-xs font-bold leading-none text-[var(--text-ink)]">
-                      {log.timeRange.split(/[-–]/)[0]?.trim() || 'Log'}
-                    </span>
-                  </div>
-                  <article className="spine-card flex-1 min-w-0 !rounded-[22px] p-3.5 sm:p-4 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-[var(--bg-inset)] text-[var(--text-ink)] border border-[var(--border-rule)]">
-                        {log.subjectShort}
-                      </span>
-                      <span
-                        className="rounded-full px-2.5 py-0.5 text-[10.5px] font-bold"
-                        style={{
-                          color:
-                            log.status === 'Present' ? 'var(--status-safe)' : 'var(--status-risk)',
-                          backgroundColor:
-                            log.status === 'Present'
-                              ? 'var(--status-safe-bg)'
-                              : 'var(--status-risk-bg)',
-                        }}
-                      >
-                        {log.status}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11.5px] text-[var(--text-mute)] tnum">
-                      <span>{log.timeRange}</span>
-                      {fac && fac !== 'Faculty' && <span className="truncate">{fac}</span>}
-                    </div>
-                  </article>
-                </div>
-              );
-            })}
-
-            {isPastDate && !daySlotStatuses.hasAnyLog && onFetchSingleDate && (
+            {isPastDate && !hasAnyLog && onFetchSingleDate && (
               <div className="spine-card p-3.5 flex items-center justify-between gap-3 text-xs text-[var(--text-mute)]">
                 <span>No attendance marks cached for {formatDateDdMmYyyy(selectedDate)}.</span>
                 <button
@@ -758,99 +789,102 @@ export function RoutineView({
         </div>
       )}
 
-      {/* Centered Pop-out Calendar Modal */}
-      {calOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Select date for schedule and lecture log"
-          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setCalOpen(false);
-          }}
-        >
+      {/* Centered Pop-out Calendar Modal via Portal */}
+      {calOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            ref={calDialogRef}
-            className="tour-modal-pop glass-popover w-full max-w-[340px] max-h-[90dvh] overflow-y-auto p-5 space-y-4 glass-scrollbar"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Select date for schedule and lecture log"
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCalOpen(false);
+            }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => shiftMonth(-1)}
-                aria-label="Previous month"
-                className="w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink)]"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="font-display text-sm font-bold text-[var(--text-ink)]">
-                {calendarMeta.monthLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => shiftMonth(1)}
-                aria-label="Next month"
-                className="w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink)]"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
+            <div
+              ref={calDialogRef}
+              className="tour-modal-pop glass-popover w-full max-w-[340px] max-h-[85dvh] overflow-y-auto p-5 space-y-4 glass-scrollbar"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(-1)}
+                  aria-label="Previous month"
+                  className="w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink)]"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="font-display text-sm font-bold text-[var(--text-ink)]">
+                  {calendarMeta.monthLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(1)}
+                  aria-label="Next month"
+                  className="w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-ink)]"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
 
-            <div className="grid grid-cols-7 gap-1 text-center text-[10.5px] font-semibold text-[var(--text-mute)]">
-              <span>Mo</span>
-              <span>Tu</span>
-              <span>We</span>
-              <span>Th</span>
-              <span>Fr</span>
-              <span>Sa</span>
-              <span>Su</span>
-            </div>
+              <div className="grid grid-cols-7 gap-1 text-center text-[10.5px] font-semibold text-[var(--text-mute)]">
+                <span>Mo</span>
+                <span>Tu</span>
+                <span>We</span>
+                <span>Th</span>
+                <span>Fr</span>
+                <span>Sa</span>
+                <span>Su</span>
+              </div>
 
-            <div className="grid grid-cols-7 gap-1 text-center text-xs tnum">
-              {calendarMeta.cells.map((cell, idx) => {
-                if (!cell) return <span key={`empty-${idx}`} />;
-                const isSelected = cell.iso === selectedDate;
-                const isTodayCell = cell.iso === todayIso;
-                return (
-                  <button
-                    key={cell.iso}
-                    type="button"
-                    onClick={() => selectDateAndSync(cell.iso)}
-                    className={`h-9 rounded-full flex flex-col items-center justify-center transition-colors ${
-                      isSelected
-                        ? 'bg-[var(--brand-spine)] text-[#101218] font-bold'
-                        : isTodayCell
-                          ? 'border border-[var(--brand-spine)] text-[var(--brand-spine)] font-bold'
-                          : 'text-[var(--text-ink)] hover:bg-[var(--bg-inset)]'
-                    }`}
-                  >
-                    <span>{cell.day}</span>
-                    {cell.hasLog && !isSelected && (
-                      <span className="w-1 h-1 rounded-full bg-[var(--brand-spine)] -mt-0.5" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+              <div className="grid grid-cols-7 gap-1 text-center text-xs tnum">
+                {calendarMeta.cells.map((cell, idx) => {
+                  if (!cell) return <span key={`empty-${idx}`} />;
+                  const isSelected = cell.iso === selectedDate;
+                  const isTodayCell = cell.iso === todayIso;
+                  return (
+                    <button
+                      key={cell.iso}
+                      type="button"
+                      onClick={() => selectDateAndSync(cell.iso)}
+                      className={`h-9 rounded-full flex flex-col items-center justify-center transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--brand-spine)] text-[#101218] font-bold'
+                          : isTodayCell
+                            ? 'border border-[var(--brand-spine)] text-[var(--brand-spine)] font-bold'
+                            : 'text-[var(--text-ink)] hover:bg-[var(--bg-inset)]'
+                      }`}
+                    >
+                      <span>{cell.day}</span>
+                      {cell.hasLog && !isSelected && (
+                        <span className="w-1 h-1 rounded-full bg-[var(--brand-spine)] -mt-0.5" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
 
-            <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border-rule)] text-xs">
-              <button
-                type="button"
-                onClick={() => selectDateAndSync(todayIso)}
-                className="font-bold text-[var(--brand-spine)] hover:underline"
-              >
-                Jump to Today
-              </button>
-              <button
-                type="button"
-                onClick={() => setCalOpen(false)}
-                className="spine-control !rounded-full px-3.5 py-1.5 font-semibold text-[var(--text-ink)]"
-              >
-                Close
-              </button>
+              <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border-rule)] text-xs">
+                <button
+                  type="button"
+                  onClick={() => selectDateAndSync(todayIso)}
+                  className="font-bold text-[var(--brand-spine)] hover:underline"
+                >
+                  Jump to Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCalOpen(false)}
+                  className="spine-control !rounded-full px-3.5 py-1.5 font-semibold text-[var(--text-ink)]"
+                >
+                  Close
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

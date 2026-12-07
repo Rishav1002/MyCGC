@@ -190,11 +190,7 @@ export function HubView({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h2 className="text-xs font-extrabold text-white tnum">
-                      {!isSyncing
-                        ? 'Sync with ERP'
-                        : hasBatch
-                          ? `Syncing · ${batchProgress!.done}/${batchProgress!.total}d`
-                          : 'Syncing ERP…'}
+                      {isSyncing ? 'Syncing…' : 'Sync with ERP'}
                     </h2>
                     {snapshot.identity.studentId && (
                       <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold tnum bg-white/10 border border-white/15 text-white/90 shrink-0">
@@ -213,7 +209,11 @@ export function HubView({
                       isSyncing ? 'text-white/85 font-medium' : 'text-[#9AA3B8]'
                     }`}
                   >
-                    {isSyncing ? `${syncProgress}% complete` : `Last synced ${syncedDateTime}`}
+                    {isSyncing
+                      ? hasBatch
+                        ? `${batchProgress!.done}/${batchProgress!.total}d`
+                        : 'Updating portal…'
+                      : `Last synced ${syncedDateTime}`}
                   </p>
                 </div>
 

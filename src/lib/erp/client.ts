@@ -181,6 +181,26 @@ export class CookieJar {
   }
 }
 
+/**
+ * Upgrades `http:` redirect targets on trusted `cgc.ac.in` subdomains to `https:`
+ * before strict validation in `assertSafeCgcUrl()`.
+ */
+function upgradeCgcRedirectToHttps(rawUrl: string, base?: string): string {
+  try {
+    const resolved = base ? new URL(rawUrl, base) : new URL(rawUrl);
+    const host = resolved.hostname.toLowerCase();
+    if (
+      resolved.protocol === 'http:' &&
+      (host === 'cgc.ac.in' || host.endsWith('.cgc.ac.in'))
+    ) {
+      resolved.protocol = 'https:';
+    }
+    return resolved.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 export function assertSafeCgcUrl(rawUrl: string, base?: string, allowedHosts?: ReadonlySet<string>): URL {
   let parsed: URL;
   try {
@@ -322,7 +342,8 @@ export async function fetchWithJar(
           arrayBuffer: async () => buf,
         };
       }
-      currentUrl = assertSafeCgcUrl(loc, currentUrl, allowedHosts).toString();
+      const upgradedLoc = upgradeCgcRedirectToHttps(loc, currentUrl);
+      currentUrl = assertSafeCgcUrl(upgradedLoc, currentUrl, allowedHosts).toString();
       currentOpts = { method: 'GET', headers: { Referer: currentUrl } };
       continue;
     }
@@ -416,6 +437,7 @@ export async function loginToCgcPortal(username: string, password: string): Prom
   } catch {
     // Keep raw target if percent-decoding fails
   }
-  const landingUrl = assertSafeCgcUrl(decodedRedirect, 'https://login.cgc.ac.in/').toString();
+  const safeRedirectTarget = upgradeCgcRedirectToHttps(decodedRedirect, 'https://login.cgc.ac.in/');
+  const landingUrl = assertSafeCgcUrl(safeRedirectTarget, 'https://login.cgc.ac.in/').toString();
   return { jar, landingUrl };
 }
