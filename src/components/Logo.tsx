@@ -4,62 +4,83 @@ import { useId } from 'react';
 
 interface LogoProps {
   size?: number;
-  withFrame?: boolean;
   className?: string;
 }
 
-export function MyCgcLogo({ size = 36, withFrame = true, className = '' }: LogoProps) {
-  const uid = useId().replace(/:/g, '');
-  const mark = (
-    <svg
-      width={withFrame ? Math.round(size * 0.68) : size}
-      height={withFrame ? Math.round(size * 0.68) : size}
-      viewBox="0 0 64 64"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={`${uid}-e`} x1="10" y1="10" x2="30" y2="54" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFC78A" />
-          <stop offset="100%" stopColor="#E57019" />
-        </linearGradient>
-        <linearGradient id={`${uid}-b`} x1="30" y1="28" x2="54" y2="54" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#6F8BFF" />
-          <stop offset="100%" stopColor="#2740B8" />
-        </linearGradient>
-      </defs>
-      <rect x="10" y="10" width="21" height="44" rx="10" fill={`url(#${uid}-e)`} />
-      <rect x="31" y="29" width="23" height="25" rx="9.5" fill={`url(#${uid}-b)`} />
-      <rect
-        x="23"
-        y="10"
-        width="31"
-        height="25"
-        rx="10"
-        fill="rgba(255,255,255,0.28)"
-        stroke="rgba(255,255,255,0.72)"
-        strokeWidth="1.6"
-      />
-      <circle cx="44.5" cy="19.5" r="4.2" fill="#4ADE80" />
-      <circle cx="44.5" cy="19.5" r="1.8" fill="#FFFFFF" fillOpacity="0.8" />
-    </svg>
-  );
-
-  if (!withFrame) return mark;
+export function MyCgcLogo({ size = 40, className = '' }: LogoProps) {
+  const id = useId().replace(/:/g, '');
 
   return (
     <span
-      style={{
-        width: size,
-        height: size,
-        borderRadius: Math.round(size * 0.24),
-        background: 'linear-gradient(145deg, #171A24 0%, #0B0D14 100%)',
-        boxShadow: '0 8px 20px -6px rgba(10, 14, 28, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25)',
-      }}
-      className={`inline-flex shrink-0 items-center justify-center ${className}`}
+      style={{ width: size, height: size }}
+      className={`inline-flex shrink-0 items-center justify-center rounded-[22.5%] overflow-hidden ring-1 ring-black/10 dark:ring-white/12 ${className}`}
     >
-      {mark}
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 512 512"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={`${id}-bgL`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="100%" stopColor="#E6EEF9" />
+          </linearGradient>
+          <radialGradient id={`${id}-bgD`} cx="35%" cy="20%" r="88%">
+            <stop offset="0%" stopColor="#1E263B" />
+            <stop offset="100%" stopColor="#090C14" />
+          </radialGradient>
+          <linearGradient id={`${id}-ember`} x1="10%" y1="5%" x2="90%" y2="95%">
+            <stop offset="0%" stopColor="#FFC57A" />
+            <stop offset="48%" stopColor="#F08A38" />
+            <stop offset="100%" stopColor="#D45B0E" />
+          </linearGradient>
+          <linearGradient id={`${id}-emberSoft`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FFD9A3" />
+            <stop offset="100%" stopColor="#F08A38" />
+          </linearGradient>
+          <linearGradient id={`${id}-cobalt`} x1="10%" y1="0%" x2="90%" y2="100%">
+            <stop offset="0%" stopColor="#84A6FF" />
+            <stop offset="52%" stopColor="#4163F0" />
+            <stop offset="100%" stopColor="#1F32A6" />
+          </linearGradient>
+          <radialGradient id={`${id}-green`} cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="#A7F3D0" />
+            <stop offset="55%" stopColor="#22C55E" />
+            <stop offset="100%" stopColor="#15803D" />
+          </radialGradient>
+          <filter id={`${id}-sh`} x="-25%" y="-25%" width="150%" height="150%">
+            <feDropShadow dx="0" dy="16" stdDeviation="16" floodColor="#04060C" floodOpacity="0.35" />
+          </filter>
+          <filter id={`${id}-glow`} x="-50%" y="-50%" width="200%" height="200%">
+            <feDropShadow dx="0" dy="0" stdDeviation="16" floodColor="#34D399" floodOpacity="0.78" />
+          </filter>
+        </defs>
+        <rect className="dark:hidden" width="512" height="512" rx="115" fill={`url(#${id}-bgL)`} />
+        <rect className="hidden dark:block" width="512" height="512" rx="115" fill={`url(#${id}-bgD)`} />
+        <path
+          d="M 152 288 C 152 276 165 269 175 275 L 256 320 L 337 275 C 347 269 360 276 360 288 V 326 C 360 348 345 368 322 378 L 268 400 C 260 403 252 403 244 400 L 190 378 C 167 368 152 348 152 326 Z"
+          fill={`url(#${id}-cobalt)`}
+          filter={`url(#${id}-sh)`}
+        />
+        <path
+          d="M 242 120 Q 256 112 270 120 L 402 190 Q 416 198 402 206 L 270 276 Q 256 284 242 276 L 110 206 Q 96 198 110 190 Z"
+          fill={`url(#${id}-ember)`}
+          filter={`url(#${id}-sh)`}
+        />
+        <rect
+          x="380"
+          y="210"
+          width="12"
+          height="44"
+          rx="6"
+          fill={`url(#${id}-emberSoft)`}
+          opacity="0.92"
+        />
+        <circle cx="386" cy="264" r="20" fill={`url(#${id}-green)`} filter={`url(#${id}-glow)`} />
+        <circle cx="380" cy="258" r="5.5" fill="#FFFFFF" opacity="0.88" />
+      </svg>
     </span>
   );
 }

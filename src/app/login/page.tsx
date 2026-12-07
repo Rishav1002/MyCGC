@@ -296,7 +296,7 @@ export default function ErpLoginPage() {
                 style={{ color: 'var(--status-safe)' }}
               />
               <span className="leading-tight">
-                30-day AES-256-GCM HttpOnly session <br /> Zero database · Never exposed to page JS.
+                Private &amp; encrypted on your device. <br /> No database · Connects straight to CGC.
               </span>
             </div>
             <button

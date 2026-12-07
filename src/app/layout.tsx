@@ -29,12 +29,13 @@ export const metadata: Metadata = {
   description: 'A faster and cleaner UI built on top of the CGC ERP Portal.',
   icons: {
     icon: [
-      { url: '/favicon.ico', sizes: 'any' },
-      { url: '/icon.svg', type: 'image/svg+xml' },
-      { url: '/icon-192.png', type: 'image/png', sizes: '192x192' },
+      { url: '/icon.svg?v=2', type: 'image/svg+xml' },
+      { url: '/icon-192.png?v=2', type: 'image/png', sizes: '192x192' },
+      { url: '/icon-512.png?v=2', type: 'image/png', sizes: '512x512' },
+      { url: '/favicon.ico?v=2', sizes: 'any' },
     ],
-    shortcut: ['/favicon.ico'],
-    apple: [{ url: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+    shortcut: ['/favicon.ico?v=2'],
+    apple: [{ url: '/apple-touch-icon.png?v=2', sizes: '1024x1024', type: 'image/png' }],
   },
   appleWebApp: {
     capable: true,

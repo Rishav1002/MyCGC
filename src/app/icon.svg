@@ -1,34 +1,51 @@
-<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <style>
+    .bg-dark { display: none; }
+    @media (prefers-color-scheme: dark) {
+      .bg-light { display: none; }
+      .bg-dark { display: block; }
+    }
+  </style>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#171A24" />
-      <stop offset="100%" stop-color="#0B0D14" />
+    <linearGradient id="bgL" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E6EEF9"/>
     </linearGradient>
-    <linearGradient id="e" x1="10" y1="10" x2="30" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFC78A" />
-      <stop offset="100%" stop-color="#E57019" />
+    <radialGradient id="bgD" cx="35%" cy="20%" r="88%">
+      <stop offset="0%" stop-color="#1E263B"/>
+      <stop offset="100%" stop-color="#090C14"/>
+    </radialGradient>
+    <linearGradient id="ember" x1="10%" y1="5%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#FFC57A"/>
+      <stop offset="48%" stop-color="#F08A38"/>
+      <stop offset="100%" stop-color="#D45B0E"/>
     </linearGradient>
-    <linearGradient id="b" x1="30" y1="28" x2="54" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6F8BFF" />
-      <stop offset="100%" stop-color="#2740B8" />
+    <linearGradient id="emberSoft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD9A3"/>
+      <stop offset="100%" stop-color="#F08A38"/>
     </linearGradient>
+    <linearGradient id="cobalt" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#84A6FF"/>
+      <stop offset="52%" stop-color="#4163F0"/>
+      <stop offset="100%" stop-color="#1F32A6"/>
+    </linearGradient>
+    <radialGradient id="green" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#A7F3D0"/>
+      <stop offset="55%" stop-color="#22C55E"/>
+      <stop offset="100%" stop-color="#15803D"/>
+    </radialGradient>
+    <filter id="sh" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#04060C" flood-opacity="0.35"/>
+    </filter>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="0" stdDeviation="16" flood-color="#34D399" flood-opacity="0.78"/>
+    </filter>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#bg)" />
-  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" />
-  <g transform="translate(10 10) scale(0.6875)">
-    <rect x="10" y="10" width="21" height="44" rx="10" fill="url(#e)" />
-    <rect x="31" y="29" width="23" height="25" rx="9.5" fill="url(#b)" />
-    <rect
-      x="23"
-      y="10"
-      width="31"
-      height="25"
-      rx="10"
-      fill="rgba(255,255,255,0.28)"
-      stroke="rgba(255,255,255,0.72)"
-      stroke-width="1.6"
-    />
-    <circle cx="44.5" cy="19.5" r="4.2" fill="#4ADE80" />
-    <circle cx="44.5" cy="19.5" r="1.8" fill="#FFFFFF" fill-opacity="0.8" />
-  </g>
+  <rect class="bg-light" width="512" height="512" rx="115" fill="url(#bgL)"/>
+  <rect class="bg-dark" width="512" height="512" rx="115" fill="url(#bgD)"/>
+  <path d="M 152 288 C 152 276 165 269 175 275 L 256 320 L 337 275 C 347 269 360 276 360 288 V 326 C 360 348 345 368 322 378 L 268 400 C 260 403 252 403 244 400 L 190 378 C 167 368 152 348 152 326 Z" fill="url(#cobalt)" filter="url(#sh)"/>
+  <path d="M 242 120 Q 256 112 270 120 L 402 190 Q 416 198 402 206 L 270 276 Q 256 284 242 276 L 110 206 Q 96 198 110 190 Z" fill="url(#ember)" filter="url(#sh)"/>
+  <rect x="380" y="210" width="12" height="44" rx="6" fill="url(#emberSoft)" opacity="0.92"/>
+  <circle cx="386" cy="264" r="20" fill="url(#green)" filter="url(#glow)"/>
+  <circle cx="380" cy="258" r="5.5" fill="#FFFFFF" opacity="0.88"/>
 </svg>
