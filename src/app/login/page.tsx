@@ -242,7 +242,7 @@ export default function ErpLoginPage() {
                   onChange={(e) => setRemember(e.target.checked)}
                   className="h-4 w-4 accent-[var(--brand-spine)] rounded shrink-0"
                 />
-                <span>Keep me signed in for 30 days</span>
+                <span>Keep me signed in</span>
               </label>
 
               {error && (
