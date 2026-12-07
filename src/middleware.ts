@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { checkRateLimit } from '@/lib/rate-limit';
 
-const SESSION_COOKIE_NAME = 'cgc_mate_session';
+const SESSION_COOKIE_NAME = 'my_cgc_session';
 
 function buildCsp(): string {
   const isDev = process.env.NODE_ENV !== 'production';
@@ -27,7 +27,9 @@ function applySecurityHeaders(res: NextResponse): NextResponse {
   res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
   res.headers.set('X-DNS-Prefetch-Control', 'off');
   res.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  if (process.env.NODE_ENV === 'production') {
+    res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   return res;
 }
 
@@ -128,6 +130,6 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon\\.ico|icon.*|sw\\.js|manifest\\.webmanifest).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|icon.*|apple-touch-icon.*|sw\\.js|manifest\\.webmanifest).*)',
   ],
 };

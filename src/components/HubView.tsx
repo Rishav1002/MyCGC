@@ -64,7 +64,6 @@ export interface HubViewProps {
   verifyingPortal: boolean;
   verifyMessage: string | null;
   onVerifyPortal: () => void;
-  onDownloadDocument?: (url: string, fallbackTitle: string) => void;
   onOpenTour?: () => void;
   onOpenPrivacy?: () => void;
   animateKey?: number | string;

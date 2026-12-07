@@ -84,5 +84,3 @@ export function MyCgcLogo({ size = 40, className = '' }: LogoProps) {
     </span>
   );
 }
-
-export { MyCgcLogo as CgcMateLogo };

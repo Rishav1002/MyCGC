@@ -549,50 +549,6 @@ export function usePortalSync({
     [setSnapshot, snapshot?.mode],
   );
 
-  const handleDownloadDocument = useCallback(
-    async (url: string, fallbackTitle: string) => {
-      if (snapshot?.mode === 'demo') {
-        setSyncBannerError('Demo Preview — Sign in with your CGC ID.');
-        return;
-      }
-      try {
-        const res = await fetch('/api/portal/download', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url }),
-        });
-        if (res.status === 401) {
-          setSessionExpiredBanner(true);
-          setSyncBannerError('Session expired. Sign in again');
-          return;
-        }
-        if (!res.ok) {
-          const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
-          setSyncBannerError(
-            errJson?.error || 'Direct file download is unavailable.',
-          );
-          return;
-        }
-        const blob = await res.blob();
-        const dlUrl = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = dlUrl;
-        const disp = res.headers.get('content-disposition');
-        const fnameMatch = disp?.match(/filename="([^"]+)"/);
-        a.download =
-          fnameMatch?.[1] || fallbackTitle.replace(/[^a-zA-Z0-9._-]+/g, '_');
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(dlUrl);
-      } catch {
-        setSyncBannerError('Unable to download file.');
-      }
-    },
-    [snapshot?.mode],
-  );
-
   const handleVerifyPortal = useCallback(async () => {
     if (snapshot?.mode === 'demo') {
       setVerifyMessage('Demo Preview — Sign in with your CGC ID.');
@@ -647,7 +603,6 @@ export function usePortalSync({
     syncWholePortal,
     syncWholePortalRef,
     fetchSingleDateLog,
-    handleDownloadDocument,
     handleVerifyPortal,
     clearSyncBanner,
   };

@@ -10,7 +10,7 @@ import { NAV_PAGE_META } from '@/lib/nav-config';
 import { MyCgcLogo } from '@/components/Logo';
 import type { NavPage, PortalSnapshot } from '@/types/portal';
 
-export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'cgc_mate_sidebar_collapsed_v1';
+export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'my_cgc_sidebar_collapsed_v1';
 
 interface SidebarNavItem {
   id: NavPage;

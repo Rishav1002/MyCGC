@@ -142,7 +142,6 @@ export function PortalShell() {
     syncWholePortal,
     syncWholePortalRef,
     fetchSingleDateLog,
-    handleDownloadDocument,
     handleVerifyPortal,
     clearSyncBanner,
   } = usePortalSync({
@@ -167,7 +166,7 @@ export function PortalShell() {
 
   const exitDemoMode = useCallback(() => {
     try {
-      sessionStorage.removeItem('cgc_demo_mode');
+      sessionStorage.removeItem('my_cgc_demo_mode');
     } catch {
       // Ignore
     }
@@ -770,9 +769,6 @@ export function PortalShell() {
               verifyingPortal={verifyingPortal}
               verifyMessage={verifyMessage}
               onVerifyPortal={() => void handleVerifyPortal()}
-              onDownloadDocument={(url, title) =>
-                void handleDownloadDocument(url, title)
-              }
               onOpenTour={() => setTourOpen(true)}
               onOpenPrivacy={() => setPrivacyOpen(true)}
               animateKey={tabAnimKeys[activePage]}

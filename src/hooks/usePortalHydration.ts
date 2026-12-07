@@ -53,7 +53,7 @@ export function usePortalHydration({
         const params = new URLSearchParams(window.location.search);
         isDemo =
           params.get('demo') === '1' ||
-          sessionStorage.getItem('cgc_demo_mode') === '1';
+          sessionStorage.getItem('my_cgc_demo_mode') === '1';
       } catch {
         isDemo = false;
       }
@@ -61,7 +61,7 @@ export function usePortalHydration({
       if (isDemo) {
         if (cancelled) return;
         try {
-          sessionStorage.setItem('cgc_demo_mode', '1');
+          sessionStorage.setItem('my_cgc_demo_mode', '1');
         } catch {
           // Ignore
         }
@@ -94,9 +94,9 @@ export function usePortalHydration({
 
       let justLoggedInFlag = false;
       try {
-        justLoggedInFlag = sessionStorage.getItem('cgc_mate_just_logged_in') === '1';
+        justLoggedInFlag = sessionStorage.getItem('my_cgc_just_logged_in') === '1';
         if (justLoggedInFlag) {
-          sessionStorage.removeItem('cgc_mate_just_logged_in');
+          sessionStorage.removeItem('my_cgc_just_logged_in');
           triggerEntranceReplay(activePageRef.current);
         } else if (syncEpochRef.current === 0) {
           triggerEntranceReplay(activePageRef.current);

@@ -8,7 +8,8 @@ import type { NextResponse } from 'next/server';
 import type { SerializedCookie } from '@/lib/erp/client';
 import { isUpstashConfigured, redisDel, redisGet, redisSetEx } from '@/lib/redis';
 
-export const SESSION_COOKIE_NAME = 'cgc_mate_session';
+export const SESSION_COOKIE_NAME = 'my_cgc_session';
+const LEGACY_SESSION_COOKIE_NAME = 'cgc_mate_session';
 const PLACEHOLDER_SECRET = 'replace-with-a-random-32-byte-secret';
 const REMEMBER_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 export const MAX_SESSION_AGE_MS = REMEMBER_TTL_SECONDS * 1000;
@@ -35,12 +36,12 @@ export interface PortalSessionData {
 }
 
 const globalForKey = globalThis as typeof globalThis & {
-  __myCgcSessionKeyV2?: Buffer;
+  __myCgcSessionKey?: Buffer;
 };
 
 function getSessionKey(): Buffer {
-  if (globalForKey.__myCgcSessionKeyV2) {
-    return globalForKey.__myCgcSessionKeyV2;
+  if (globalForKey.__myCgcSessionKey) {
+    return globalForKey.__myCgcSessionKey;
   }
 
   const envSecret = process.env.SESSION_SECRET?.trim();
@@ -54,7 +55,7 @@ function getSessionKey(): Buffer {
         32,
       ),
     );
-    globalForKey.__myCgcSessionKeyV2 = derived;
+    globalForKey.__myCgcSessionKey = derived;
     return derived;
   }
 
@@ -66,7 +67,7 @@ function getSessionKey(): Buffer {
 
   // Ephemeral in-memory fallback strictly for non-production local dev
   const devKey = randomBytes(32);
-  globalForKey.__myCgcSessionKeyV2 = devKey;
+  globalForKey.__myCgcSessionKey = devKey;
   return devKey;
 }
 
@@ -261,8 +262,9 @@ export async function attachSessionCookie(
 export async function clearSessionCookie(res: NextResponse, req?: Request): Promise<void> {
   if (req && isUpstashConfigured()) {
     const cookies = parseCookieHeader(req.headers.get('cookie'));
-    const cookieToken = cookies[SESSION_COOKIE_NAME];
-    if (cookieToken) {
+    for (const cookieName of [SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME]) {
+      const cookieToken = cookies[cookieName];
+      if (!cookieToken) continue;
       const outer = unsealPayload(cookieToken);
       if (outer && typeof outer.sid === 'string' && /^[A-Za-z0-9_-]{32,64}$/.test(outer.sid)) {
         await redisDel(`${REDIS_SESSION_PREFIX}${outer.sid}`);
@@ -270,13 +272,16 @@ export async function clearSessionCookie(res: NextResponse, req?: Request): Prom
     }
   }
 
-  res.cookies.set({
-    name: SESSION_COOKIE_NAME,
-    value: '',
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: isHttpsRequest(req),
-    path: '/',
-    maxAge: 0,
-  });
+  const secure = isHttpsRequest(req);
+  for (const cookieName of [SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME]) {
+    res.cookies.set({
+      name: cookieName,
+      value: '',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure,
+      path: '/',
+      maxAge: 0,
+    });
+  }
 }

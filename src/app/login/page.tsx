@@ -93,7 +93,7 @@ export default function ErpLoginPage() {
 
   const enterDemoMode = () => {
     try {
-      sessionStorage.setItem('cgc_demo_mode', '1');
+      sessionStorage.setItem('my_cgc_demo_mode', '1');
     } catch {
       // Ignore sessionStorage restriction
     }
@@ -129,8 +129,8 @@ export default function ErpLoginPage() {
       await saveCachedSnapshot(data.snapshot);
       saveLastFullSyncAt(data.snapshot.syncedAt);
       try {
-        sessionStorage.removeItem('cgc_demo_mode');
-        sessionStorage.setItem('cgc_mate_just_logged_in', '1');
+        sessionStorage.removeItem('my_cgc_demo_mode');
+        sessionStorage.setItem('my_cgc_just_logged_in', '1');
       } catch {
         // Ignore sessionStorage restriction
       }

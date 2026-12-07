@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-cgc-shell-v1';
+const CACHE_NAME = 'my-cgc-shell-v2';
 const APP_SHELL_ASSETS = [
   '/',
   '/login',
@@ -78,7 +78,7 @@ self.addEventListener('fetch', (event) => {
   // Static Next.js build assets, fonts, and icons: stale-while-revalidate / cache-first
   if (isStaticAsset(url.pathname)) {
     event.respondWith(
-      caches.match(req).then((cached) => {
+      caches.match(req, { ignoreSearch: true }).then((cached) => {
         const networkFetch = fetch(req)
           .then((res) => {
             if (res.ok) {

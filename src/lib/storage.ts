@@ -6,14 +6,35 @@ import {
 } from '@/lib/attendance-math';
 import type { LectureLogEntry, PortalSnapshot, UserSettings } from '@/types/portal';
 
-const SNAPSHOT_KEY = 'cgc_pulse_snapshot_v2';
-const DATELOGS_KEY = 'cgc_pulse_datelogs_v2';
-const SETTINGS_KEY = 'cgc_pulse_settings_v1';
-const LAST_STUDENT_KEY = 'cgc_mate_student_hint_v1';
-const LAST_FULL_SYNC_KEY = 'cgc_mate_last_full_sync_v1';
-const LEGACY_FACULTY_MAP_KEY = 'cgc_mate_faculty_map_v1';
-const FACULTY_MAP_KEY = 'cgc_mate_faculty_map_v2';
-const LEGACY_CREDS_KEY = 'cgc_pulse_creds_v1';
+const SNAPSHOT_KEY = 'my_cgc_snapshot_v1';
+const DATELOGS_KEY = 'my_cgc_datelogs_v1';
+const SETTINGS_KEY = 'my_cgc_settings_v1';
+const LAST_STUDENT_KEY = 'my_cgc_student_hint_v1';
+const LAST_FULL_SYNC_KEY = 'my_cgc_last_full_sync_v1';
+const FACULTY_MAP_KEY = 'my_cgc_faculty_map_v1';
+
+const LEGACY_LOCAL_KEYS = [
+  'cgc_pulse_creds_v1',
+  'cgc_pulse_settings_v1',
+  'cgc_mate_student_hint_v1',
+  'cgc_mate_last_full_sync_v1',
+  'cgc_mate_faculty_map_v1',
+  'cgc_mate_faculty_map_v2',
+  'cgc_mate_sealed_session_v1',
+  'cgc_mate_sidebar_collapsed_v1',
+];
+
+const LEGACY_SESSION_KEYS = [
+  'cgc_mate_sealed_session_v1',
+  'cgc_mate_just_logged_in',
+  'cgc_demo_mode',
+];
+
+const LEGACY_IDB_KEYS = [
+  'cgc_pulse_snapshot_v2',
+  'cgc_pulse_datelogs_v2',
+  'cgc_mate_sealed_session_v1',
+];
 
 export const DEFAULT_SETTINGS: UserSettings = {
   attendanceGoal: 75,
@@ -24,18 +45,22 @@ export const DEFAULT_SETTINGS: UserSettings = {
   semesterStart: getDefaultSemesterStart(),
 };
 
-/** Purges legacy plaintext credentials, polluted v1 faculty cache, and deprecated JS-readable tokens. */
-export function purgeLegacyCredentials(): void {
+/** Purges legacy cgc_pulse_* / cgc_mate_* localStorage, sessionStorage, and IndexedDB entries. */
+export function purgeLegacyStorage(): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.removeItem(LEGACY_CREDS_KEY);
-    localStorage.removeItem(LEGACY_FACULTY_MAP_KEY);
-    localStorage.removeItem('cgc_mate_sealed_session_v1');
-    sessionStorage.removeItem('cgc_mate_sealed_session_v1');
+    for (const key of LEGACY_LOCAL_KEYS) {
+      localStorage.removeItem(key);
+    }
+    for (const key of LEGACY_SESSION_KEYS) {
+      sessionStorage.removeItem(key);
+    }
   } catch {
     // Ignore storage access errors
   }
-  void del('cgc_mate_sealed_session_v1').catch(() => null);
+  for (const idbKey of LEGACY_IDB_KEYS) {
+    void del(idbKey).catch(() => null);
+  }
 }
 
 export function mergeFacultyMaps(
@@ -116,7 +141,7 @@ function cleanSnapshotFaculty(snapshot: PortalSnapshot): PortalSnapshot {
 }
 
 export async function loadCachedSnapshot(): Promise<PortalSnapshot | null> {
-  purgeLegacyCredentials();
+  purgeLegacyStorage();
   try {
     const snap = await get<PortalSnapshot>(SNAPSHOT_KEY);
     if (!snap) return null;
@@ -177,7 +202,7 @@ export function saveSettings(settings: UserSettings): void {
 /** Stores only the non-secret Student ID hint when "Keep me signed in" is enabled (never passwords). */
 export function loadRememberedStudentId(): string {
   if (typeof window === 'undefined') return '';
-  purgeLegacyCredentials();
+  purgeLegacyStorage();
   try {
     return localStorage.getItem(LAST_STUDENT_KEY) || '';
   } catch {
@@ -187,7 +212,7 @@ export function loadRememberedStudentId(): string {
 
 export function saveRememberedStudentId(studentId: string | null): void {
   if (typeof window === 'undefined') return;
-  purgeLegacyCredentials();
+  purgeLegacyStorage();
   try {
     if (studentId) {
       localStorage.setItem(LAST_STUDENT_KEY, studentId);
@@ -232,7 +257,7 @@ export async function clearAllLocalData(): Promise<void> {
     // Ignore
   }
   if (typeof window !== 'undefined') {
-    purgeLegacyCredentials();
+    purgeLegacyStorage();
     try {
       localStorage.removeItem(LAST_STUDENT_KEY);
       localStorage.removeItem(LAST_FULL_SYNC_KEY);
