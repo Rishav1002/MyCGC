@@ -1424,21 +1424,42 @@ export function parseSubjectDetailsPage(
   );
 
   const assignMetaLineRe =
-    /^(?:assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|faculty\s*name|marks?|total|max(?:imum)?|days?\s*to\s*go|status|download|view|sr\.?\s*no|upload)\b/i;
+    /^(?:assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|faculty\s*name|marks?|obt(?:ained)?|total|max(?:imum)?|days?\s*to\s*go|status|download|view|sr\.?\s*no|upload)\b/i;
 
-  const normalizeAssignmentTitle = (rawTitle: string): string => {
-    const t = clean(rawTitle);
-    const numMatch = t.match(/^assignment\s*#?\s*(\d+)$/i);
-    if (numMatch) return `Assignment ${numMatch[1]}`;
-    return t;
+  const isNoiseAssignmentLine = (rawLine: string): boolean => {
+    const line = clean(rawLine);
+    if (!line) return true;
+    if (assignMetaLineRe.test(line)) return true;
+    if (/^\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?$/.test(line)) return true;
+    if (/^\d+\s*days?\s*(?:to\s*go|left|remaining)$/i.test(line)) return true;
+    if (/^days?\s*(?:to\s*go|left|remaining)$/i.test(line)) return true;
+    if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(line)) return true;
+    if (/^\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}$/.test(line)) return true;
+    if (
+      /^(?:submitted|not\s*submitted|pending|done|completed|evaluated|checked|overdue|late|missing)$/i.test(
+        line,
+      )
+    ) {
+      return true;
+    }
+    if (
+      /^(?:marks?|obt(?:ained)?|total\s*marks?|faculty\s*name\.?|assign\s*dt\.?|submission\s*dt\.?)\s*[:\-]?$/i.test(
+        line,
+      )
+    ) {
+      return true;
+    }
+    return false;
   };
 
-  const formatAssignmentDescription = (rawDesc: string): string => {
-    const t = clean(rawDesc);
+  const smartTitleCase = (raw: string, normalizeCommas = false): string => {
+    const t = clean(raw);
     if (!t) return '';
     const hasLetters = /[a-z]/i.test(t);
     if (!hasLetters || t !== t.toUpperCase()) return t;
-    const spaced = t.replace(/(\d),(\d)/g, '$1, $2').replace(/,([^\s])/g, ', $1');
+    const spaced = normalizeCommas
+      ? t.replace(/(\d),(\d)/g, '$1, $2').replace(/,([^\s])/g, ', $1')
+      : t;
     const minor = new Set([
       'a',
       'an',
@@ -1456,50 +1477,65 @@ export function parseSubjectDetailsPage(
       'to',
       'with',
     ]);
-    const keepAcronyms = new Set([
-      'AI',
-      'ML',
-      'DL',
-      'DS',
-      'DBMS',
-      'SQL',
-      'OOP',
-      'OOPS',
-      'OS',
-      'CN',
-      'DSA',
-      'DAA',
-      'HTML',
-      'CSS',
-      'JS',
-      'API',
-      'UI',
-      'UX',
-      'IOT',
-      'ER',
-      'UML',
-      'PDF',
-      'PPT',
-      'II',
-      'III',
-      'IV',
-      'VI',
-      'VII',
-      'VIII',
-    ]);
+    const keepAcronyms: Record<string, string> = {
+      AI: 'AI',
+      ML: 'ML',
+      DL: 'DL',
+      DS: 'DS',
+      DBMS: 'DBMS',
+      SQL: 'SQL',
+      OOP: 'OOP',
+      OOPS: 'OOPS',
+      OS: 'OS',
+      CN: 'CN',
+      DSA: 'DSA',
+      DAA: 'DAA',
+      HTML: 'HTML',
+      CSS: 'CSS',
+      JS: 'JS',
+      API: 'API',
+      UI: 'UI',
+      UX: 'UX',
+      IOT: 'IoT',
+      ER: 'ER',
+      UML: 'UML',
+      PDF: 'PDF',
+      PPT: 'PPT',
+      II: 'II',
+      III: 'III',
+      IV: 'IV',
+      VI: 'VI',
+      VII: 'VII',
+      VIII: 'VIII',
+      IX: 'IX',
+      X: 'X',
+    };
     return spaced
       .split(/\s+/)
       .map((token, i) => {
         const bare = token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
         if (!bare || /^\d+$/.test(bare)) return token;
         const upper = bare.toUpperCase();
-        if (keepAcronyms.has(upper)) return token.replace(bare, upper);
+        if (upper in keepAcronyms) return token.replace(bare, keepAcronyms[upper]);
         const lower = bare.toLowerCase();
         if (i > 0 && minor.has(lower)) return token.replace(bare, lower);
         return token.replace(bare, lower.charAt(0).toUpperCase() + lower.slice(1));
       })
       .join(' ');
   };
+
+  const normalizeAssignmentTitle = (rawTitle: string): string => {
+    const t = clean(rawTitle);
+    const numMatch = t.match(/^(assignment|experiment|lab)\s*#?\s*(\d+)$/i);
+    if (numMatch) {
+      const prefix = numMatch[1].charAt(0).toUpperCase() + numMatch[1].slice(1).toLowerCase();
+      return `${prefix} ${numMatch[2]}`;
+    }
+    return smartTitleCase(t, false);
+  };
+
+  const formatAssignmentDescription = (rawDesc: string): string =>
+    smartTitleCase(rawDesc, true);
 
   const extractLines = (node: ReturnType<typeof $>): string[] => {
     const htmlFrag = node.html() || '';
@@ -1513,73 +1549,92 @@ export function parseSubjectDetailsPage(
       .filter(Boolean);
   };
 
+  const cloneWithoutNoiseContainers = (node: ReturnType<typeof $>): ReturnType<typeof $> => {
+    const clone = node.clone();
+    clone.find('button, a, .badge, .label, .status, [class*="status" i], [class*="countdown" i], [class*="days" i]').remove();
+    clone.find('div, span, p, small').each((_, child) => {
+      const childEl = $(child);
+      if (childEl.children('div, p, h1, h2, h3, h4, h5, h6, table').length > 0) return;
+      const txt = clean(childEl.text());
+      if (/days?\s*(?:to\s*go|left|remaining)/i.test(txt)) {
+        childEl.remove();
+      }
+    });
+    return clone;
+  };
+
+  const stripDatesAndCountdowns = (s: string) =>
+    s
+      .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, ' ')
+      .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b/g, ' ')
+      .replace(/\b\d+\s*days?\s*(?:to\s*go|left|remaining)\b/gi, ' ');
+
   $('#assign tr, #assign .well, #assign .card').each((idx, el) => {
     const isRow = el.tagName?.toLowerCase() === 'tr';
     if (isRow && $(el).find('th').length) return;
+    if (!isRow && $(el).find('.well, .card').length > 0) return;
     const tds = isRow ? $(el).find('td') : null;
     const node = $(el);
+    const cleanedNode = isRow ? node : cloneWithoutNoiseContainers(node);
 
     let rawTitle = '';
     let rawDescription = '';
     if (isRow && tds) {
-      const titleCell = tds.eq(1).length ? tds.eq(1) : tds.eq(0);
-      const cellLines = extractLines(titleCell);
-      rawTitle = cellLines[0] || clean(titleCell.text());
+      const firstCellText = clean(tds.eq(0).text());
+      const startsWithSerial = /^\d+\.?$/.test(firstCellText) && tds.length > 1;
+      const titleColIdx = startsWithSerial ? 1 : 0;
+      const titleCell = tds.eq(titleColIdx);
+      const cellLines = extractLines(titleCell).filter((l) => !isNoiseAssignmentLine(l));
+      rawTitle = cellLines[0] || '';
+      if (!rawTitle) {
+        const fallback = clean(titleCell.text());
+        if (!isNoiseAssignmentLine(fallback)) rawTitle = fallback;
+      }
       for (let i = 1; i < cellLines.length; i++) {
         const line = cellLines[i];
-        if (!line || assignMetaLineRe.test(line)) continue;
         if (line.toLowerCase() === rawTitle.toLowerCase()) continue;
-        if (/^(?:submitted|pending|done|completed|evaluated|checked)$/i.test(line)) continue;
         rawDescription = line;
         break;
       }
-      if (!rawDescription && tds.length > 2) {
-        const maybeDesc = clean(tds.eq(2).text());
+      if (!rawDescription && tds.length > titleColIdx + 1) {
+        const maybeDesc = clean(tds.eq(titleColIdx + 1).text());
         if (
           maybeDesc &&
-          maybeDesc.length <= 180 &&
-          !assignMetaLineRe.test(maybeDesc) &&
-          !/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(maybeDesc) &&
-          !/^(?:submitted|pending|done|completed|evaluated|checked|\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)$/i.test(
-            maybeDesc,
-          ) &&
+          maybeDesc.length <= 220 &&
+          !isNoiseAssignmentLine(maybeDesc) &&
           maybeDesc.toLowerCase() !== rawTitle.toLowerCase()
         ) {
           rawDescription = maybeDesc;
         }
       }
     } else {
-      const headingEl = node.find('h4, h5, strong, .title').first();
-      rawTitle = clean(headingEl.text());
-      const descCandidates = node
-        .find('p, h5, h6, small, .subtitle, .desc, .description, div')
+      const headingCandidates = cleanedNode
+        .find('h1, h2, h3, h4, h5, .card-header, .card-title, .panel-heading, .box-title, .title, strong, b')
         .toArray();
-      for (const dEl of descCandidates) {
-        const wrapped = $(dEl);
-        if (wrapped.children('p, h4, h5, h6, div, table').length > 0) continue;
-        const lines = extractLines(wrapped);
-        for (const line of lines) {
-          if (!line || assignMetaLineRe.test(line)) continue;
-          if (line.toLowerCase() === rawTitle.toLowerCase()) continue;
-          if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(line)) continue;
-          if (/^(?:submitted|pending|done|completed|evaluated|checked)$/i.test(line)) continue;
-          if (/^\d+\s*(?:days?\s*(?:to\s*go|left|remaining))$/i.test(line)) continue;
-          rawDescription = line;
+      for (const hEl of headingCandidates) {
+        const lines = extractLines($(hEl)).filter((l) => !isNoiseAssignmentLine(l));
+        if (lines.length > 0) {
+          rawTitle = lines[0];
+          if (lines.length > 1 && lines[1].toLowerCase() !== rawTitle.toLowerCase()) {
+            rawDescription = lines[1];
+          }
           break;
         }
-        if (rawDescription) break;
       }
-      if (!rawDescription) {
-        const allLines = extractLines(node);
-        const titleIdx = allLines.findIndex(
+
+      const allCleanLines = extractLines(cleanedNode).filter((l) => !isNoiseAssignmentLine(l));
+      if (!rawTitle && allCleanLines.length > 0) {
+        rawTitle = allCleanLines[0];
+      }
+
+      if (!rawDescription && rawTitle) {
+        const titleIdx = allCleanLines.findIndex(
           (l) => l.toLowerCase() === rawTitle.toLowerCase(),
         );
-        for (let i = Math.max(0, titleIdx + 1); i < allLines.length; i++) {
-          const line = allLines[i];
-          if (!line || assignMetaLineRe.test(line)) continue;
+        const startIdx = titleIdx >= 0 ? titleIdx + 1 : 0;
+        for (let i = startIdx; i < allCleanLines.length; i++) {
+          const line = allCleanLines[i];
           if (line.toLowerCase() === rawTitle.toLowerCase()) continue;
-          if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(line)) continue;
-          if (/^(?:submitted|pending|done|completed|evaluated|checked)$/i.test(line)) continue;
           rawDescription = line;
           break;
         }
@@ -1591,22 +1646,27 @@ export function parseSubjectDetailsPage(
 
     const formattedDesc = formatAssignmentDescription(rawDescription);
     const description =
-      formattedDesc && formattedDesc.toLowerCase() !== title.toLowerCase()
+      formattedDesc &&
+      formattedDesc.toLowerCase() !== title.toLowerCase() &&
+      !/^\d+(?:\.\d+)?$/.test(formattedDesc)
         ? formattedDesc
         : undefined;
 
     const rawText = clean(node.text());
+    const nodeLines = extractLines(node);
     const dates = rawText.match(/\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b/g) || [];
-    const submitted = /submitted|done|completed|evaluated|checked/i.test(rawText);
+    const submitted = /\bsubmitted\b/i.test(rawText) && !/\bnot\s*submitted\b/i.test(rawText)
+      ? true
+      : /\b(evaluated|checked)\b/i.test(rawText) ||
+        (/\b(done|completed)\b/i.test(rawText) && !/\bnot\s*(?:done|completed)\b/i.test(rawText));
     const link = node.find('a[href]').attr('href') || '';
 
     // Extract optional Faculty Name.: <name> from assignment card/row
     let faculty: string | undefined;
-    const nodeLines = extractLines(node);
     const facultySources = [...nodeLines, rawText];
     for (const src of facultySources) {
       const fm = src.match(
-        /\bfaculty\s*(?:name)?\.?\s*[:\-]\s*(.+?)(?=\s*(?:\b(?:marks?|total|max(?:imum)?|assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|days?\s*to\s*go|status|download|view)\b|$))/i,
+        /\bfaculty\s*(?:name)?\.?\s*[:\-]\s*(.+?)(?=\s*(?:\b(?:marks?|obt(?:ained)?|total|max(?:imum)?|assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|days?\s*to\s*go|status|download|view)\b|$))/i,
       );
       if (!fm) continue;
       const cleanedFac = sanitizeFacultyName(fm[1]);
@@ -1616,21 +1676,19 @@ export function parseSubjectDetailsPage(
       }
     }
 
-    // Strip date substrings before scanning for marks so DD/MM/YYYY is never mistaken for fractions
-    const stripDates = (s: string) =>
-      s
-        .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, ' ')
-        .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b/g, ' ');
-    const textWithoutDates = stripDates(rawText);
+    // Strip date substrings and countdown phrases so DD/MM/YYYY and "0 Days To Go" never leak into marks
+    const textWithoutDates = stripDatesAndCountdowns(rawText);
 
     let marks: string | undefined;
+    let obtFromLines: string | undefined;
+    let totFromLines: string | undefined;
 
     // 2a. Dedicated table columns for Obtained & Total/Max marks
     if (isRow && tds && (obtainedMarksColIdx >= 0 || totalMarksColIdx >= 0)) {
       const obtCell =
-        obtainedMarksColIdx >= 0 ? clean(stripDates(tds.eq(obtainedMarksColIdx).text())) : '';
+        obtainedMarksColIdx >= 0 ? clean(stripDatesAndCountdowns(tds.eq(obtainedMarksColIdx).text())) : '';
       const totCell =
-        totalMarksColIdx >= 0 ? clean(stripDates(tds.eq(totalMarksColIdx).text())) : '';
+        totalMarksColIdx >= 0 ? clean(stripDatesAndCountdowns(tds.eq(totalMarksColIdx).text())) : '';
 
       const combinedFrac = obtCell.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
       if (combinedFrac) {
@@ -1642,32 +1700,72 @@ export function parseSubjectDetailsPage(
           marks = `${obtNum}/${totNum}`;
         } else if (obtNum) {
           marks = obtNum;
+        } else if (totNum) {
+          marks = `—/${totNum}`;
         }
       }
     }
 
-    // 2b. Combined fraction or "Out of X" patterns in row/card text
+    // 2b. Line-by-line labeled marks extraction (prevents empty "Marks :" bleeding into next line's "0 Days To Go")
     if (!marks) {
-      const outOfPattern = textWithoutDates.match(
-        /\b(?:marks?|score|obtained|scored)?\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(?:out\s*of|\/)\s*(\d+(?:\.\d+)?)\b/i,
-      );
-      if (outOfPattern) {
-        marks = `${outOfPattern[1]}/${outOfPattern[2]}`;
+      for (const line of nodeLines) {
+        const safeLine = clean(stripDatesAndCountdowns(line));
+        if (!safeLine) continue;
+
+        const sameLineFrac = safeLine.match(
+          /\b(?:marks?|score|obt(?:ained)?|scored?)?\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(?:out\s*of|\/)\s*(\d+(?:\.\d+)?)\b/i,
+        );
+        if (sameLineFrac) {
+          marks = `${sameLineFrac[1]}/${sameLineFrac[2]}`;
+          break;
+        }
+
+        const obtStrict = safeLine.match(
+          /\b(?:obt(?:ained)?|scored?)\s*[:\-]\s*(\d+(?:\.\d+)?)\b/i,
+        );
+        if (obtStrict && !obtFromLines) {
+          obtFromLines = obtStrict[1];
+        }
+
+        const totStrict = safeLine.match(
+          /\b(?:total(?:\s*marks?)?|max(?:imum)?(?:\s*marks?)?|out\s*of)\s*[:\-]\s*(\d+(?:\.\d+)?)\b/i,
+        );
+        if (totStrict && !totFromLines) {
+          totFromLines = totStrict[1];
+        }
+
+        const marksStrict = safeLine.match(
+          /^marks?\s*[:\-]\s*(\d+(?:\.\d+)?)(?:\s*(?:\/|out\s*of)\s*(\d+(?:\.\d+)?))?\s*$/i,
+        );
+        if (marksStrict) {
+          if (marksStrict[2]) {
+            marks = `${marksStrict[1]}/${marksStrict[2]}`;
+            break;
+          }
+          if (!obtFromLines) obtFromLines = marksStrict[1];
+        }
+      }
+
+      if (!marks) {
+        if (obtFromLines && totFromLines) {
+          marks = `${obtFromLines}/${totFromLines}`;
+        } else if (obtFromLines) {
+          marks = obtFromLines;
+        } else if (totFromLines) {
+          marks = `—/${totFromLines}`;
+        }
       }
     }
 
-    // 2c. Separate labeled obtained & total/max values in text (e.g. "Marks: 18 Total: 20")
+    // 2c. Explicitly labeled fraction / "Out of X" anywhere in cleaned text
     if (!marks) {
-      const obtLabeled = textWithoutDates.match(
-        /\b(?:obtained|scored|marks?)\s*[:\-]\s*(\d+(?:\.\d+)?)\b/i,
+      const outOfPattern = textWithoutDates.match(
+        /\b(?:marks?|score|obt(?:ained)?|scored?)\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(?:out\s*of|\/)\s*(\d+(?:\.\d+)?)\b|\b(\d+(?:\.\d+)?)\s+out\s+of\s+(\d+(?:\.\d+)?)\b/i,
       );
-      const totLabeled = textWithoutDates.match(
-        /\b(?:total(?:\s*marks?)?|max(?:imum)?(?:\s*marks?)?|out\s*of)\s*[:\-]\s*(\d+(?:\.\d+)?)\b/i,
-      );
-      if (obtLabeled && totLabeled) {
-        marks = `${obtLabeled[1]}/${totLabeled[1]}`;
-      } else if (obtLabeled) {
-        marks = obtLabeled[1];
+      if (outOfPattern) {
+        const a = outOfPattern[1] ?? outOfPattern[3];
+        const b = outOfPattern[2] ?? outOfPattern[4];
+        if (a && b) marks = `${a}/${b}`;
       }
     }
 
@@ -1681,7 +1779,7 @@ export function parseSubjectDetailsPage(
             .get();
 
       for (const cellText of badgeOrCellTexts) {
-        const cleanedCell = clean(stripDates(cellText));
+        const cleanedCell = clean(stripDatesAndCountdowns(cellText));
         const frac = cleanedCell.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
         if (frac) {
           marks = `${frac[1]}/${frac[2]}`;

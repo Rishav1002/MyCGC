@@ -10,6 +10,7 @@ import {
   parseDateWiseAttendanceColVerified,
   parseFeesPending,
   parseSpiCpiHistory,
+  parseSubjectDetailsPage,
   parseWeeklyTimeTable,
 } from '@/lib/erp/parsers';
 
@@ -364,5 +365,67 @@ describe('ERP HTML & JSON parsers (synthetic zero-PII fixtures)', () => {
     expect(byShort.get('FAI')?.faculty).toBe('Dr. Grace Hopper');
     expect(byShort.get('OT')?.semester).toBe('Sem 2');
     expect(byShort.get('CCP')?.semester).toBe('Sem 2');
+  });
+
+  it('parseSubjectDetailsPage extracts headings, descriptions, faculty, and ungraded/graded marks without countdown noise', () => {
+    const html = `
+      <div id="assign">
+        <div class="card">
+          <div class="card-header">ASSIGNMENT 1</div>
+          <p>UNIT 1 AND UNIT 2</p>
+          <div>Assign Dt.: 01/10/2026</div>
+          <div>Submission Dt.: 06/10/2026</div>
+          <div>Faculty Name.: DR. HARMEET KAUR</div>
+          <div>Marks :</div>
+          <div class="countdown">0</div>
+          <div>Days To Go</div>
+          <div>Total Marks : 20</div>
+          <div>Obt :</div>
+          <span class="badge">Not Submitted</span>
+        </div>
+        <div class="well">
+          <h4>Design a Smart Logistics and Delivery Management System</h4>
+          <p>Represent the road network using adjacency list/matrix</p>
+          <div>Assign Dt.: 10/10/2026</div>
+          <div>Submission Dt.: 20/10/2026</div>
+          <div>Faculty Name.: DR. ADA LOVELACE</div>
+          <div>Total Marks : 20</div>
+          <div>Obt : 18</div>
+          <span class="badge">Submitted</span>
+        </div>
+        <table>
+          <tr><th>Title</th><th>Details</th><th>Marks</th><th>Status</th></tr>
+          <tr>
+            <td>EXPERIMENT 1</td>
+            <td>IOT AND SQL BASICS</td>
+            <td>0/16</td>
+            <td>Pending</td>
+          </tr>
+        </table>
+      </div>
+    `;
+    const parsed = parseSubjectDetailsPage(html, 'ADSA');
+    expect(parsed.assignments).toHaveLength(3);
+
+    expect(parsed.assignments[0]).toMatchObject({
+      title: 'Assignment 1',
+      description: 'Unit 1 and Unit 2',
+      faculty: 'Dr. Harmeet Kaur',
+      marks: '—/20',
+      status: 'Pending',
+    });
+    expect(parsed.assignments[1]).toMatchObject({
+      title: 'Design a Smart Logistics and Delivery Management System',
+      description: 'Represent the road network using adjacency list/matrix',
+      faculty: 'Dr. Ada Lovelace',
+      marks: '18/20',
+      status: 'Submitted',
+    });
+    expect(parsed.assignments[2]).toMatchObject({
+      title: 'Experiment 1',
+      description: 'IoT and SQL Basics',
+      marks: '0/16',
+      status: 'Pending',
+    });
   });
 });

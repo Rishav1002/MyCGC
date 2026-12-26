@@ -123,11 +123,9 @@ export function TodayView({
         ? 'var(--status-warn)'
         : 'var(--status-risk)';
 
-  const todayHeaderStr = now.toLocaleDateString('en-GB', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'short',
-  });
+  const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const todayHeaderStr = `${SHORT_WEEKDAYS[now.getDay()]}, ${now.getDate()} ${SHORT_MONTHS[now.getMonth()]}`;
 
   // Sequential per-slot matching so duplicate subjects (e.g., 2 back-to-back lab slots) never overwrite each other
   const todayMarkBySlotIdx = new Map<number, 'Present' | 'Absent'>();
@@ -307,15 +305,18 @@ export function TodayView({
 
           {/* Today's Lectures Schedule — Framed Option 2 Timeline */}
           <section className="spine-card p-4 sm:p-5 space-y-3">
-            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--border-rule)]">
-              <div>
-                <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-ink)]">Today</h2>
-                <p className="text-xs text-[var(--text-mute)] mt-0.5 tnum">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-rule)]">
+              <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-ink)] leading-none">
+                Today
+              </h2>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <span className="text-xs font-semibold text-[var(--text-mute)] tnum whitespace-nowrap">
                   {todayHeaderStr}
-                </p>
-              </div>
-              <div className="tnum font-display text-lg font-extrabold text-[#F08A38] shrink-0">
-                {clockText}
+                </span>
+                <span className="h-3.5 w-px bg-[var(--border-rule)]" aria-hidden="true" />
+                <span className="tnum font-display text-lg font-extrabold text-[#F08A38] leading-none">
+                  {clockText}
+                </span>
               </div>
             </div>
 

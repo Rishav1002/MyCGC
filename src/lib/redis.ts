@@ -15,9 +15,13 @@ export function isUpstashConfigured(): boolean {
   return getUpstashConfig() !== null;
 }
 
+const REDIS_TIMEOUT_MS = 2500;
+
 async function runRedisCommand<T>(command: Array<string | number>): Promise<T | null> {
   const cfg = getUpstashConfig();
   if (!cfg) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REDIS_TIMEOUT_MS);
   try {
     const res = await fetch(cfg.url, {
       method: 'POST',
@@ -27,12 +31,15 @@ async function runRedisCommand<T>(command: Array<string | number>): Promise<T | 
       },
       body: JSON.stringify(command),
       cache: 'no-store',
+      signal: controller.signal,
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { result?: T };
     return data.result ?? null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -55,6 +62,8 @@ export async function redisDel(key: string): Promise<void> {
 export async function redisIncrWindow(key: string, windowSeconds: number): Promise<number | null> {
   const cfg = getUpstashConfig();
   if (!cfg) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REDIS_TIMEOUT_MS);
   try {
     const res = await fetch(`${cfg.url}/pipeline`, {
       method: 'POST',
@@ -67,6 +76,7 @@ export async function redisIncrWindow(key: string, windowSeconds: number): Promi
         ['EXPIRE', key, Math.max(1, Math.floor(windowSeconds)), 'NX'],
       ]),
       cache: 'no-store',
+      signal: controller.signal,
     });
     if (!res.ok) return null;
     const data = (await res.json()) as Array<{ result?: number }>;
@@ -74,5 +84,7 @@ export async function redisIncrWindow(key: string, windowSeconds: number): Promi
     return typeof count === 'number' ? count : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }

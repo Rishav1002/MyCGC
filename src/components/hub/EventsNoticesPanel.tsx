@@ -279,9 +279,12 @@ export function EventsNoticesPanel({ snapshot }: { snapshot: PortalSnapshot }) {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+          <div className={dateGroups.length > 1 ? 'columns-1 lg:columns-2 gap-4' : 'space-y-4'}>
             {dateGroups.map((group) => (
-              <section key={group.key} className="space-y-2.5">
+              <section
+                key={group.key}
+                className="break-inside-avoid break-inside-avoid-column inline-block w-full align-top mb-4 space-y-2.5"
+              >
                 <div className="flex items-center gap-2 px-1 mb-2">
                   <h3 className="text-[11px] font-extrabold uppercase tracking-[0.07em] text-[var(--text-mute)] shrink-0">
                     {group.headerLabel}

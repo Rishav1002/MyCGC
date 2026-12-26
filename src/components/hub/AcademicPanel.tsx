@@ -390,6 +390,7 @@ export function AcademicPanel({ snapshot }: { snapshot: PortalSnapshot }) {
     const resolvedFaculty = resolveFaculty(asg.subjectShort, undefined, asg.faculty);
     const hasDistinctDesc = Boolean(
       asg.description &&
+        !/^\d+(?:\.\d+)?$/.test(asg.description.trim()) &&
         asg.description.trim().toLowerCase() !== asg.title.trim().toLowerCase(),
     );
     return (
