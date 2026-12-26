@@ -4,8 +4,9 @@ import {
   hkdfSync,
   randomBytes,
 } from 'node:crypto';
-import type { NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import type { SerializedCookie } from '@/lib/erp/client';
+import { logErpEvent } from '@/lib/erp/telemetry';
 import { isUpstashConfigured, redisDel, redisGet, redisSetEx } from '@/lib/redis';
 
 export const SESSION_COOKIE_NAME = 'my_cgc_session';
@@ -241,6 +242,14 @@ export async function attachSessionCookie(
       ttlSeconds,
       sealSession(data),
     );
+    if (!saved) {
+      logErpEvent({
+        route: 'session:redisSetEx',
+        status: 500,
+        errorCode: 'REDIS_FALLBACK',
+        durationMs: 0,
+      });
+    }
     cookieValue = saved
       ? sealPayload({ sid, issuedAt: data.issuedAt, remember: data.remember })
       : sealSession(data);
@@ -248,12 +257,13 @@ export async function attachSessionCookie(
     cookieValue = sealSession(data);
   }
 
+  const secure = process.env.NODE_ENV === 'production' ? true : isHttpsRequest(req);
   res.cookies.set({
     name: SESSION_COOKIE_NAME,
     value: cookieValue,
     httpOnly: true,
     sameSite: 'lax',
-    secure: isHttpsRequest(req),
+    secure,
     path: '/',
     ...(data.remember ? { maxAge: REMEMBER_TTL_SECONDS } : {}),
   });
@@ -272,7 +282,7 @@ export async function clearSessionCookie(res: NextResponse, req?: Request): Prom
     }
   }
 
-  const secure = isHttpsRequest(req);
+  const secure = process.env.NODE_ENV === 'production' ? true : isHttpsRequest(req);
   for (const cookieName of [SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME]) {
     res.cookies.set({
       name: cookieName,
@@ -284,4 +294,13 @@ export async function clearSessionCookie(res: NextResponse, req?: Request): Prom
       maxAge: 0,
     });
   }
+}
+
+export async function expiredSessionResponse(req: Request): Promise<NextResponse> {
+  const res = NextResponse.json(
+    { error: 'Session expired. Sign in again' },
+    { status: 401, headers: NO_STORE_HEADERS },
+  );
+  await clearSessionCookie(res, req);
+  return res;
 }

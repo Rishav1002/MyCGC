@@ -512,7 +512,7 @@ export function RoutineView({
                 No lectures on {dateMeta.fullHeading}
               </div>
               <p className="text-xs text-[var(--text-mute)]">
-                Select another day above or pick a date from the calendar.
+                Select another day to show the log.
               </p>
             </div>
             {selectedDate <= todayIso && onFetchSingleDate && (

@@ -3,7 +3,12 @@
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Bell, ChevronRight, Megaphone, X } from 'lucide-react';
-import { formatDateDdMmYyyy, formatFeeType, formatPct } from '@/lib/format';
+import {
+  detectSlashDateOrder,
+  formatDateDdMmYyyy,
+  formatFeeType,
+  formatPct,
+} from '@/lib/format';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import type { FeeItem, NavPage, PortalSnapshot, SubjectAttendance } from '@/types/portal';
 
@@ -33,6 +38,10 @@ export function NotificationsPopover({
   useFocusTrap(open, panelRef, onClose);
 
   if (!open || typeof document === 'undefined') return null;
+
+  const eventDateOrder = detectSlashDateOrder(
+    snapshot.events.flatMap((ev) => [ev.fromDate, ev.toDate]),
+  );
 
   return createPortal(
     <>
@@ -160,7 +169,7 @@ export function NotificationsPopover({
                     {ev.title}
                   </div>
                   <div className="tnum text-[11px] text-[var(--text-mute)] mt-0.5">
-                    {formatDateDdMmYyyy(ev.fromDate)} · {ev.category}
+                    {formatDateDdMmYyyy(ev.fromDate, eventDateOrder)} · {ev.category}
                   </div>
                 </div>
               </button>

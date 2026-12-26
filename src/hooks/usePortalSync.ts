@@ -4,15 +4,33 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildDateRangeIso,
   countMissingDates,
+  getSemesterNumber,
+  isBetterFacultyName,
+  normalizeSemesterLabel,
   sanitizeFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import {
+  buildArchiveFromSnapshot,
+  detectSemesterRollover,
+  mergeExamDatesheets,
+  mergeExamResultGroups,
+  mergeFinalResults,
+  mergeSemesterArchives,
+  mergeSpiCpiHistory,
+} from '@/lib/semester-archive';
+import {
   loadCachedDateLogs,
+  loadLastSyncMode,
+  loadPersistentSemesterArchives,
+  loadSemesterArchives,
   mergeFacultyMaps,
   saveCachedDateLogs,
   saveCachedSnapshot,
   saveLastFullSyncAt,
+  saveLastSyncMode,
+  savePersistentSemesterArchives,
+  saveSemesterArchives,
 } from '@/lib/storage';
 import type { NavPage, PortalSnapshot, SyncModuleStatus } from '@/types/portal';
 
@@ -38,10 +56,9 @@ function mergeRoutineByDay(
     const cleanFac = sanitizeFacultyName(s.faculty);
     prevMetaBySub.set(k, {
       room: s.room || cur?.room || '',
-      faculty:
-        cleanFac && cleanFac.length > (cur?.faculty.length ?? 0)
-          ? cleanFac
-          : cur?.faculty || '',
+      faculty: isBetterFacultyName(cleanFac, cur?.faculty)
+        ? cleanFac
+        : cur?.faculty || '',
     });
   }
 
@@ -53,7 +70,7 @@ function mergeRoutineByDay(
         ...s,
         room: s.room || prevMeta?.room || '',
         faculty:
-          prevMeta?.faculty && prevMeta.faculty.length > cleanCur.length
+          prevMeta?.faculty && isBetterFacultyName(prevMeta.faculty, cleanCur)
             ? prevMeta.faculty
             : cleanCur,
       };
@@ -97,10 +114,9 @@ function mergeRoutineByDay(
           return {
             ...slot,
             room: dailyMatch.room || slot.room,
-            faculty:
-              dailyMatch.faculty && dailyMatch.faculty.length > (slot.faculty?.length ?? 0)
-                ? dailyMatch.faculty
-                : slot.faculty,
+            faculty: isBetterFacultyName(dailyMatch.faculty, slot.faculty)
+              ? sanitizeFacultyName(dailyMatch.faculty)
+              : sanitizeFacultyName(slot.faculty),
           };
         }),
       );
@@ -121,8 +137,29 @@ function mergeSnapshotWithPrevious(
   fresh: PortalSnapshot,
   prev: PortalSnapshot | null,
   status?: Partial<SyncModuleStatus>,
+  prevSemesterStart?: string,
+  persistedArchives?: PortalSnapshot['semesterArchives'],
 ): PortalSnapshot {
-  if (!prev) return fresh;
+  const baseArchives = mergeSemesterArchives(
+    persistedArchives,
+    mergeSemesterArchives(prev?.semesterArchives, fresh.semesterArchives),
+  );
+  if (!prev) {
+    return Object.keys(baseArchives).length > 0
+      ? { ...fresh, semesterArchives: baseArchives }
+      : fresh;
+  }
+
+  const rollover = detectSemesterRollover(prev, fresh);
+  const nextArchives = rollover.shouldArchive
+    ? mergeSemesterArchives(baseArchives, {
+        [rollover.archiveKey]: buildArchiveFromSnapshot(
+          prev,
+          rollover.archiveKey,
+          prevSemesterStart,
+        ),
+      })
+    : baseArchives;
 
   const preserve = (key: keyof SyncModuleStatus, hasPrev: boolean) =>
     status?.[key] === false && hasPrev;
@@ -160,6 +197,34 @@ function mergeSnapshotWithPrevious(
     fresh.identity.name || prev.identity.name,
   );
 
+  // Never discard previous semester MST marks, provisional final results, SPI/CPI, or past exams
+  const mergedResults = mergeExamResultGroups(prev.results, fresh.results);
+  const mergedFinalResults = mergeFinalResults(prev.finalResults, fresh.finalResults);
+  const mergedSpiCpiHistory = mergeSpiCpiHistory(prev.spiCpiHistory, fresh.spiCpiHistory);
+  const mergedExams = mergeExamDatesheets(prev.exams, fresh.exams);
+  const mergedResultSemestersMap = new Map<string, string>();
+  for (const s of [...(prev.resultSemesters ?? []), ...(fresh.resultSemesters ?? [])]) {
+    const norm = normalizeSemesterLabel(s);
+    if (!norm) continue;
+    const key = norm.toLowerCase();
+    if (!mergedResultSemestersMap.has(key)) mergedResultSemestersMap.set(key, norm);
+  }
+  const mergedResultSemesters = Array.from(mergedResultSemestersMap.values()).sort(
+    (a, b) => getSemesterNumber(a) - getSemesterNumber(b),
+  );
+
+  // Avoid wiping valid live attendance on a transient same-semester glitch,
+  // but allow a genuine semester rollover reset (previous semester is already archived above).
+  const keepPrevAttendance =
+    !rollover.semChanged &&
+    (preserve('chartData', prev.chartData.subjects.length > 0) ||
+      (prev.overallPortalPct > 0 && fresh.overallPortalPct === 0 && !rollover.shouldArchive));
+
+  const nextDateLogs =
+    rollover.semChanged && fresh.overallPortalPct === 0 && fresh.chartData.subjects.length === 0
+      ? { ...fresh.dateLogs }
+      : { ...prev.dateLogs, ...fresh.dateLogs };
+
   return {
     ...fresh,
     identity: {
@@ -177,30 +242,28 @@ function mergeSnapshotWithPrevious(
       photoDataUrl: fresh.identity.photoDataUrl || prev.identity.photoDataUrl,
     },
     profile: keepProfile ? prev.profile : fresh.profile,
-    overallPortalPct:
-      fresh.overallPortalPct > 0 ? fresh.overallPortalPct : prev.overallPortalPct,
-    chartData: preserve('chartData', prev.chartData.subjects.length > 0)
-      ? prev.chartData
-      : fresh.chartData,
+    overallPortalPct: keepPrevAttendance
+      ? prev.overallPortalPct
+      : fresh.overallPortalPct,
+    chartData: keepPrevAttendance ? prev.chartData : fresh.chartData,
     weeklyRoutine,
     dailyRoutine: preserve('dailyRoutine', prev.dailyRoutine.length > 0)
       ? prev.dailyRoutine
       : fresh.dailyRoutine,
     fees: preserve('fees', prev.fees.length > 0) ? prev.fees : fresh.fees,
-    results: preserve('results', prev.results.length > 0) ? prev.results : fresh.results,
-    exams: preserve('exams', prev.exams.length > 0) ? prev.exams : fresh.exams,
+    results: mergedResults,
+    exams: mergedExams,
     notices: preserve('notices', prev.notices.length > 0) ? prev.notices : fresh.notices,
     holidays: preserve('holidays', prev.holidays.length > 0) ? prev.holidays : fresh.holidays,
     academic,
     facultyBySubject,
-    spiCpiHistory:
-      fresh.spiCpiHistory && fresh.spiCpiHistory.length > 0
-        ? fresh.spiCpiHistory
-        : prev.spiCpiHistory,
-    finalResults: preserve('finalResults', (prev.finalResults?.length ?? 0) > 0)
-      ? prev.finalResults
-      : fresh.finalResults,
-    dateLogs: { ...prev.dateLogs, ...fresh.dateLogs },
+    spiCpiHistory: mergedSpiCpiHistory.length > 0 ? mergedSpiCpiHistory : undefined,
+    finalResults: mergedFinalResults.length > 0 ? mergedFinalResults : undefined,
+    ...(mergedResultSemesters.length > 0
+      ? { resultSemesters: mergedResultSemesters }
+      : {}),
+    ...(Object.keys(nextArchives).length > 0 ? { semesterArchives: nextArchives } : {}),
+    dateLogs: nextDateLogs,
   };
 }
 
@@ -267,6 +330,7 @@ export function usePortalSync({
   const [syncStage, setSyncStage] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
+  const [lastSyncMode, setLastSyncMode] = useState<'quick' | 'full' | null>(null);
   const [syncBannerError, setSyncBannerError] = useState<string | null>(null);
   const [sessionExpiredBanner, setSessionExpiredBanner] = useState(false);
   const [verifyingPortal, setVerifyingPortal] = useState(false);
@@ -279,6 +343,35 @@ export function usePortalSync({
   const syncInFlightRef = useRef(false);
   const snapshotRef = useRef<PortalSnapshot | null>(null);
   const activePageRef = useRef<NavPage>(activePage);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string, durationMs = 2400) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setSyncToast(message);
+    toastTimerRef.current = window.setTimeout(() => {
+      setSyncToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      setLastSyncMode(loadLastSyncMode());
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -297,8 +390,7 @@ export function usePortalSync({
     ) => {
       if (syncInFlightRef.current) return;
       if ((options.existingSnap ?? snapshotRef.current)?.mode === 'demo') {
-        setSyncToast('Demo mode');
-        window.setTimeout(() => setSyncToast(null), 2000);
+        showToast('Demo mode', 2000);
         return;
       }
       syncInFlightRef.current = true;
@@ -315,6 +407,7 @@ export function usePortalSync({
       setSessionExpiredBanner(false);
       setSyncToast(null);
       setIsSyncing(true);
+      setSyncStage('Logging in…');
 
       try {
         let baseSnap = existingSnap ?? snapshotRef.current;
@@ -327,21 +420,38 @@ export function usePortalSync({
           mode === 'full' || forceRebuild || missingCoreData ? 'full' : 'quick';
 
         if (!onlyHistoryIfEmpty || !baseSnap) {
-          if (effectiveMode === 'full') {
-            setSyncStage('Syncing ERP portal…');
-            setBatchProgress(null);
-          }
+          setSyncStage('Logging in…');
+          setBatchProgress(null);
 
           const syncController = new AbortController();
           const syncTimeoutMs = effectiveMode === 'quick' ? 25000 : 58000;
           const syncTimer = window.setTimeout(() => syncController.abort(), syncTimeoutMs);
           let res: Response;
+          const knownResultSemesters = Array.from(
+            new Set(
+              (baseSnap?.results ?? [])
+                .map((r) => normalizeSemesterLabel(r.semester))
+                .filter(Boolean),
+            ),
+          );
+          const knownFinalSemesters = Array.from(
+            new Set(
+              (baseSnap?.finalResults ?? [])
+                .map((r) => normalizeSemesterLabel(r.semester))
+                .filter(Boolean),
+            ),
+          );
+
           try {
             res = await fetch('/api/portal/sync', {
               method: 'POST',
               credentials: 'same-origin',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ mode: effectiveMode }),
+              body: JSON.stringify({
+                mode: effectiveMode,
+                ...(knownResultSemesters.length > 0 ? { knownResultSemesters } : {}),
+                ...(knownFinalSemesters.length > 0 ? { knownFinalSemesters } : {}),
+              }),
               signal: syncController.signal,
             });
           } catch (fetchErr) {
@@ -371,12 +481,63 @@ export function usePortalSync({
             throw new Error(data.error || 'Portal sync failed.');
           }
           moduleStatus = data.moduleStatus;
-          baseSnap = mergeSnapshotWithPrevious(data.snapshot, baseSnap ?? null, moduleStatus);
+          const prevBeforeMerge = baseSnap ?? null;
+          const resolvedStudentId =
+            data.snapshot.identity.studentId ||
+            prevBeforeMerge?.identity.studentId ||
+            '';
+          const [sessionArchives, studentPersistentArchives] = await Promise.all([
+            loadSemesterArchives(),
+            resolvedStudentId
+              ? loadPersistentSemesterArchives(resolvedStudentId)
+              : Promise.resolve({}),
+          ]);
+          const persistedArchives = {
+            ...studentPersistentArchives,
+            ...sessionArchives,
+          };
+          const didRolloverReset = Boolean(
+            prevBeforeMerge &&
+              (() => {
+                const r = detectSemesterRollover(prevBeforeMerge, data.snapshot);
+                return (
+                  r.semChanged &&
+                  data.snapshot.overallPortalPct === 0 &&
+                  data.snapshot.chartData.subjects.length === 0
+                );
+              })(),
+          );
+          baseSnap = mergeSnapshotWithPrevious(
+            data.snapshot,
+            prevBeforeMerge,
+            moduleStatus,
+            targetSemesterStart,
+            persistedArchives,
+          );
+          if (baseSnap.semesterArchives) {
+            await saveSemesterArchives(baseSnap.semesterArchives);
+            if (resolvedStudentId) {
+              await savePersistentSemesterArchives(
+                resolvedStudentId,
+                baseSnap.semesterArchives,
+              );
+            }
+          }
+          if (didRolloverReset) {
+            await saveCachedDateLogs(baseSnap.dateLogs);
+          }
           setSnapshot(baseSnap);
           await saveCachedSnapshot(baseSnap);
+          setSyncStage('Syncing…');
+          if (!onlyHistoryIfEmpty) {
+            setLastSyncMode(effectiveMode);
+            saveLastSyncMode(effectiveMode);
+          }
           if (effectiveMode === 'full') {
             saveLastFullSyncAt(data.snapshot.syncedAt);
           }
+        } else {
+          setSyncStage('Syncing…');
         }
 
         const todayIso = toLocalIsoDate();
@@ -453,8 +614,8 @@ export function usePortalSync({
 
         if (targetDates.length > 0) {
           const showHistoryBar = effectiveMode === 'full' || targetDates.length > 10;
+          setSyncStage('Syncing…');
           if (showHistoryBar) {
-            setSyncStage('Syncing...');
             setBatchProgress({ done: 0, total: targetDates.length });
           }
           await runChunks(targetDates, showHistoryBar);
@@ -490,8 +651,7 @@ export function usePortalSync({
         if (!sessionDropped && (failedDateSet.size > 0 || remainingMissing > 0 || hasPartialModules)) {
           setSyncBannerError('Slow Internet Connection - tap Retry');
         } else if (!sessionDropped) {
-          setSyncToast('Synced');
-          window.setTimeout(() => setSyncToast(null), 2600);
+          showToast('Synced', 2600);
         }
       } catch (err) {
         setSyncBannerError(
@@ -504,7 +664,7 @@ export function usePortalSync({
         setBatchProgress(null);
       }
     },
-    [onRequireLogin, semesterStart, setSnapshot, triggerEntranceReplay],
+    [onRequireLogin, semesterStart, setSnapshot, showToast, triggerEntranceReplay],
   );
 
   const syncWholePortalRef = useRef(syncWholePortal);
@@ -586,6 +746,85 @@ export function usePortalSync({
     }
   }, [onRequireLogin, snapshot?.mode]);
 
+  const archiveCurrentSemester = useCallback(
+    async (label?: string) => {
+      const current = snapshotRef.current;
+      if (!current) return;
+      const studentId = current.identity.studentId || '';
+      const semKey =
+        normalizeSemesterLabel(label || current.identity.semester) ||
+        current.identity.semester ||
+        'Sem 1';
+      const [existingArchives, persistentArchives] = await Promise.all([
+        loadSemesterArchives(),
+        studentId ? loadPersistentSemesterArchives(studentId) : Promise.resolve({}),
+      ]);
+      const record = buildArchiveFromSnapshot(current, semKey, semesterStart);
+      const merged = mergeSemesterArchives(
+        mergeSemesterArchives(
+          { ...persistentArchives, ...existingArchives },
+          current.semesterArchives,
+        ),
+        { [semKey]: record },
+      );
+      await saveSemesterArchives(merged);
+      if (studentId) {
+        await savePersistentSemesterArchives(studentId, merged);
+      }
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, semesterArchives: merged };
+        void saveCachedSnapshot(next);
+        return next;
+      });
+      showToast(`Saved ${semKey}`, 2200);
+    },
+    [semesterStart, setSnapshot, showToast],
+  );
+
+  const deleteSemesterArchive = useCallback(
+    async (semKey: string) => {
+      const targetNorm = (normalizeSemesterLabel(semKey) || semKey).trim().toLowerCase();
+      const current = snapshotRef.current;
+      const studentId = current?.identity.studentId || '';
+      const [existingArchives, persistentArchives] = await Promise.all([
+        loadSemesterArchives(),
+        studentId ? loadPersistentSemesterArchives(studentId) : Promise.resolve({}),
+      ]);
+      const combined = mergeSemesterArchives(
+        { ...persistentArchives, ...existingArchives },
+        current?.semesterArchives,
+      );
+      const nextArchives: typeof combined = {};
+      let removedLabel = normalizeSemesterLabel(semKey) || semKey;
+      for (const [k, rec] of Object.entries(combined)) {
+        const kNorm = (normalizeSemesterLabel(rec.semester || k) || k).trim().toLowerCase();
+        if (kNorm === targetNorm) {
+          removedLabel = rec.semester || k;
+          continue;
+        }
+        nextArchives[k] = rec;
+      }
+      await saveSemesterArchives(nextArchives);
+      if (studentId) {
+        await savePersistentSemesterArchives(studentId, nextArchives);
+      }
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        const next: PortalSnapshot = {
+          ...prev,
+          ...(Object.keys(nextArchives).length > 0
+            ? { semesterArchives: nextArchives }
+            : { semesterArchives: undefined }),
+        };
+        void saveCachedSnapshot(next);
+        return next;
+      });
+      showToast(`Removed ${removedLabel}`, 2200);
+    },
+    [setSnapshot, showToast],
+  );
+
   const clearSyncBanner = useCallback(() => {
     setSyncBannerError(null);
     setSessionExpiredBanner(false);
@@ -600,10 +839,13 @@ export function usePortalSync({
     verifyingPortal,
     verifyMessage,
     batchProgress,
+    lastSyncMode,
     syncWholePortal,
     syncWholePortalRef,
     fetchSingleDateLog,
     handleVerifyPortal,
+    archiveCurrentSemester,
+    deleteSemesterArchive,
     clearSyncBanner,
   };
 }

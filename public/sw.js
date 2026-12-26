@@ -1,4 +1,5 @@
-const CACHE_NAME = 'my-cgc-shell-v2';
+const CACHE_NAME = 'my-cgc-shell-v4';
+const NAV_TIMEOUT_MS = 1500;
 const APP_SHELL_ASSETS = [
   '/',
   '/login',
@@ -53,24 +54,46 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
-  // Navigation requests (/, /login): network-first with cached app-shell fallback for offline PWA launch
+  // Navigation requests (/, /login): network-first with a ~1.5s race timeout falling back to the
+  // cached shell, so returning PWA users pick up new deploys cleanly without stale ChunkLoadError.
   if (req.mode === 'navigate') {
+    const shellKey = url.pathname === '/login' ? '/login' : '/';
     event.respondWith(
-      fetch(req)
-        .then((res) => {
+      (async () => {
+        const networkPromise = fetch(req).then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            const shellKey = url.pathname === '/login' ? '/login' : '/';
             caches.open(CACHE_NAME).then((cache) => cache.put(shellKey, copy)).catch(() => null);
           }
           return res;
-        })
-        .catch(async () => {
-          const matched = await caches.match(req, { ignoreSearch: true });
-          if (matched) return matched;
-          const fallback = await caches.match(url.pathname === '/login' ? '/login' : '/');
-          return fallback || caches.match('/');
-        }),
+        });
+
+        const cached =
+          (await caches.match(shellKey, { ignoreSearch: true })) ||
+          (await caches.match('/'));
+
+        if (!cached) {
+          return networkPromise;
+        }
+
+        let timeoutId;
+        const timeoutPromise = new Promise((resolve) => {
+          timeoutId = setTimeout(() => resolve(cached), NAV_TIMEOUT_MS);
+        });
+
+        try {
+          const winner = await Promise.race([
+            networkPromise.catch(() => cached),
+            timeoutPromise,
+          ]);
+          clearTimeout(timeoutId);
+          event.waitUntil(networkPromise.catch(() => null));
+          return winner;
+        } catch {
+          clearTimeout(timeoutId);
+          return cached;
+        }
+      })(),
     );
     return;
   }

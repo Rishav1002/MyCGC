@@ -53,7 +53,7 @@ export function FloatingDock({
         ref={dockRef}
         data-no-tab-swipe
         style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
-        className="pointer-events-auto glass-dock px-1.5 sm:px-2 py-1.5 flex items-center gap-0.5 sm:gap-1 max-w-[calc(100vw-24px)] touch-none select-none"
+        className="pointer-events-auto glass-dock w-full max-w-[330px] sm:max-w-[380px] px-1.5 sm:px-2 py-1.5 flex items-center justify-between gap-1 touch-none select-none"
         onPointerDown={onDockPointerDown}
         onPointerMove={onDockPointerMove}
         onPointerUp={onDockPointerUp}
@@ -77,12 +77,12 @@ export function FloatingDock({
               }}
               aria-label={label}
               aria-current={active ? 'page' : undefined}
-              className={`dock-pill relative before:content-[''] before:absolute before:-inset-1.5 min-h-[46px] sm:min-h-[50px] rounded-full inline-flex items-center justify-center shrink-0 ${
+              className={`dock-pill relative before:content-[''] before:absolute before:-inset-1.5 min-h-[44px] sm:min-h-[48px] rounded-full inline-flex items-center justify-center shrink-0 ${
                 active
-                  ? 'bg-[var(--brand-spine)] text-white px-3 sm:px-4 font-bold shadow-[0_6px_18px_-4px_rgba(240,138,56,0.55)]'
+                  ? 'bg-[var(--brand-spine)] text-white px-3 sm:px-3.5 font-bold shadow-[0_6px_18px_-4px_rgba(240,138,56,0.55)]'
                   : previewing
-                    ? 'bg-white/20 text-white px-3 sm:px-4 font-semibold'
-                    : 'bg-transparent text-[#9CA3B4] hover:text-white px-2.5 sm:px-3.5 font-medium'
+                    ? 'bg-white/20 text-white px-3 sm:px-3.5 font-semibold'
+                    : 'bg-transparent text-[#9CA3B4] hover:text-white px-2.5 sm:px-3 font-medium'
               }`}
             >
               <span className="dock-pill-grid">

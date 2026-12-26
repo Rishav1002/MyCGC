@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractAcademicSidebarFaculties,
   isValidAttendancePageHtml,
+  parseAcademicHome,
   parseAttendancePage,
   parseChartData,
   parseDailyTimeTableVerified,
@@ -271,5 +273,96 @@ describe('ERP HTML & JSON parsers (synthetic zero-PII fixtures)', () => {
     );
     expect(spiOk.map((x) => x.semester)).toEqual(['Sem 1', 'Sem 2']);
     expect(spiOk[1].cpi).toBe(8.4);
+  });
+
+  it('extractAcademicSidebarFaculties parses multi-subject sidebar tooltips and ignores assignment/e-content noise', () => {
+    const html = `
+      <aside class="sidebar">
+        <div class="faculty-list">
+          <img title="DR. HARMEET KAUR - ADSA ( MCA110926 )" src="/avatar-1.png" />
+          <img data-bs-original-title="DR. GRACE HOPPER - FAI ( CS104 ),MMP ( MMP2025 )" src="/avatar-2.png" />
+        </div>
+        <div class="econtent-widget">
+          <div>Submit By 6th Oct - ADSA ( MCA110926 )</div>
+        </div>
+        <a href="Download.aspx?file=notes.pdf" title="Lab Manual - ADSA ( MCA110926 )">Download</a>
+      </aside>
+    `;
+    const map = extractAcademicSidebarFaculties(html);
+    expect(map['ADSA']).toBe('Dr. Harmeet Kaur');
+    expect(map['MCA110926']).toBe('Dr. Harmeet Kaur');
+    expect(map['FAI']).toBe('Dr. Grace Hopper');
+    expect(map['CS104']).toBe('Dr. Grace Hopper');
+    expect(map['MMP']).toBe('Dr. Grace Hopper');
+    expect(map['MMP2025']).toBe('Dr. Grace Hopper');
+  });
+
+  it('parseAcademicHome handles malformed href="#bad#id" collapse targets without throwing', () => {
+    const html = `
+      <aside class="sidebar">
+        <div class="panel">
+          <a href="#bad#id">Sem 2</a>
+          <ul><li><a href="#">OT ( MCA111126 )</a></li></ul>
+        </div>
+      </aside>
+      <div class="stdnt-sub-cols">
+        <div class="well">
+          <a id="ctl00_r1_aTagSubjectSyllabus" href="Subject.aspx?id=1">OT ( MCA111126 )<span>Optimization</span></a>
+          <h3 class="txt-green">40%</h3>
+        </div>
+      </div>
+    `;
+    expect(() => parseAcademicHome(html)).not.toThrow();
+    const parsed = parseAcademicHome(html);
+    expect(parsed.subjects[0]?.shortCode).toBe('OT');
+  });
+
+  it('parseAcademicHome maps sidebar collapsible Sem 1 / Sem 2 groups accurately onto flat center cards', () => {
+    const html = `
+      <aside class="sidebar">
+        <div class="panel">
+          <a href="#sem1List">Sem 1</a>
+          <ul id="sem1List" class="collapse">
+            <li><a href="#">CPS ( MCA110126 )</a></li>
+            <li><a href="#">FAI ( MCA110426 )</a></li>
+          </ul>
+        </div>
+        <div class="panel">
+          <a href="#sem2List">Sem 2</a>
+          <ul id="sem2List" class="collapse">
+            <li><a href="#">OT ( MCA111126 )</a></li>
+            <li><a href="#">CCP ( MCA210926 )</a></li>
+          </ul>
+        </div>
+        <div class="faculties">
+          <img title="DR. GRACE HOPPER - FAI ( MCA110426 ),MMP ( MMP2025 )" src="/fac.png" />
+        </div>
+      </aside>
+      <div class="stdnt-sub-cols">
+        <div class="well">
+          <a id="ctl00_r1_aTagSubjectSyllabus" href="Subject.aspx?id=1">CPS ( MCA110126 )<span>Core Python</span></a>
+          <h3 class="txt-green">80%</h3>
+        </div>
+        <div class="well">
+          <a id="ctl00_r2_aTagSubjectSyllabus" href="Subject.aspx?id=2">FAI ( MCA110426 )<span>Foundations of AI</span></a>
+          <h3 class="txt-green">60%</h3>
+        </div>
+        <div class="well">
+          <a id="ctl00_r3_aTagSubjectSyllabus" href="Subject.aspx?id=3">OT ( MCA111126 )<span>Optimization Techniques</span></a>
+          <h3 class="txt-orange">10%</h3>
+        </div>
+        <div class="well">
+          <a id="ctl00_r4_aTagSubjectSyllabus" href="Subject.aspx?id=4">CCP ( MCA210926 )<span>Cloud Computing</span></a>
+          <h3 class="txt-red">0%</h3>
+        </div>
+      </div>
+    `;
+    const parsed = parseAcademicHome(html);
+    const byShort = new Map(parsed.subjects.map((s) => [s.shortCode, s]));
+    expect(byShort.get('CPS')?.semester).toBe('Sem 1');
+    expect(byShort.get('FAI')?.semester).toBe('Sem 1');
+    expect(byShort.get('FAI')?.faculty).toBe('Dr. Grace Hopper');
+    expect(byShort.get('OT')?.semester).toBe('Sem 2');
+    expect(byShort.get('CCP')?.semester).toBe('Sem 2');
   });
 });

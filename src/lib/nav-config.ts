@@ -46,7 +46,7 @@ export const NAV_PAGE_META: Record<Exclude<NavPage, 'more'>, NavPageMeta> = {
   },
   datesheet: {
     id: 'datesheet',
-    label: 'Up-Coming Exams',
+    label: 'Upcoming Exams',
     icon: GraduationCap,
   },
   academic: {
@@ -87,13 +87,13 @@ export const SYNC_MODES: Record<'quick' | 'full', SyncModeMeta> = {
   quick: {
     mode: 'quick',
     label: 'Quick Sync',
-    description: 'Best for Attendance Check',
+    description: "Refresh Today's Attendance",
     icon: Zap,
   },
   full: {
     mode: 'full',
     label: 'Full Sync',
-    description: 'Refreshes all data from scratch',
+    description: 'Refresh all Portal Data',
     icon: RefreshCw,
   },
 };

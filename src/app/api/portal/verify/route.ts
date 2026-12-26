@@ -7,7 +7,7 @@ import {
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
-  clearSessionCookie,
+  expiredSessionResponse,
   NO_STORE_HEADERS,
   readSessionFromRequest,
 } from '@/lib/erp/session';
@@ -31,15 +31,6 @@ export async function GET(req: Request) {
   );
 }
 
-async function expiredVerifyResponse(req: Request): Promise<NextResponse> {
-  const res = NextResponse.json(
-    { error: 'Session expired. Sign in again' },
-    { status: 401, headers: NO_STORE_HEADERS },
-  );
-  await clearSessionCookie(res, req);
-  return res;
-}
-
 /**
  * Live ERP session verification with transparent auto-refresh if upstream IIS expired.
  */
@@ -54,7 +45,7 @@ export async function POST(req: Request) {
         errorCode: 'AUTH_REDIRECT',
         durationMs: Date.now() - startedAt,
       });
-      return expiredVerifyResponse(req);
+      return expiredSessionResponse(req);
     }
 
     const sessionRun = await withErpSession(session, async (activeJar) => {
@@ -107,7 +98,7 @@ export async function POST(req: Request) {
       durationMs: Date.now() - startedAt,
     });
     if (err instanceof ErpError && err.status === 401) {
-      return expiredVerifyResponse(req);
+      return expiredSessionResponse(req);
     }
     if (err instanceof ErpError) {
       return NextResponse.json(

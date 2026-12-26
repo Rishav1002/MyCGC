@@ -146,7 +146,10 @@ export function hasRealValue(raw?: string | null): boolean {
 
 const SHORT_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-function extractDateParts(raw?: string | null): { dd: string; mm: string; yyyy: string } | null {
+function extractDateParts(
+  raw?: string | null,
+  slashOrder: 'dmy' | 'mdy' = 'dmy',
+): { dd: string; mm: string; yyyy: string } | null {
   if (!raw) return null;
   const t = raw.trim();
   if (!t) return null;
@@ -171,13 +174,20 @@ function extractDateParts(raw?: string | null): { dd: string; mm: string; yyyy: 
     };
   }
 
-  // DD/MM/YYYY or MM/DD/YYYY (portal events use MM/DD/YYYY when second part > 12, else check)
+  // DD/MM/YYYY or MM/DD/YYYY
   const slash = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (slash) {
     const a = Number(slash[1]);
     const b = Number(slash[2]);
-    // If first number <= 12 and second > 12, it is definitely MM/DD/YYYY (e.g. 11/28/2026)
-    if (a <= 12 && b > 12) {
+    if (slashOrder === 'mdy') {
+      if (a <= 12 && b <= 31) {
+        return {
+          dd: String(b).padStart(2, '0'),
+          mm: String(a).padStart(2, '0'),
+          yyyy: slash[3],
+        };
+      }
+    } else if (a <= 12 && b > 12) {
       return {
         dd: String(b).padStart(2, '0'),
         mm: String(a).padStart(2, '0'),
@@ -220,8 +230,32 @@ function extractDateParts(raw?: string | null): { dd: string; mm: string; yyyy: 
   return null;
 }
 
-export function formatDateDdMmYyyy(raw?: string | null): string {
-  const p = extractDateParts(raw);
+/**
+ * Infers whether a batch of ERP event slash-dates uses MM/DD/YYYY (portal default) or DD/MM/YYYY,
+ * so even previously cached snapshots render every event date consistently in DD/MM/YYYY.
+ */
+export function detectSlashDateOrder(
+  samples: Array<string | undefined | null>,
+): 'dmy' | 'mdy' {
+  let sawMdyOnly = false;
+  let sawDmyOnly = false;
+  for (const raw of samples) {
+    const m = raw?.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!m) continue;
+    const first = Number(m[1]);
+    const second = Number(m[2]);
+    if (first <= 12 && second > 12) sawMdyOnly = true;
+    else if (first > 12 && second <= 12) sawDmyOnly = true;
+  }
+  if (sawMdyOnly && !sawDmyOnly) return 'mdy';
+  return 'dmy';
+}
+
+export function formatDateDdMmYyyy(
+  raw?: string | null,
+  slashOrder: 'dmy' | 'mdy' = 'dmy',
+): string {
+  const p = extractDateParts(raw, slashOrder);
   return p ? `${p.dd}/${p.mm}/${p.yyyy}` : (raw || '').trim();
 }
 

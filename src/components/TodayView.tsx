@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  Clock,
   Coffee,
   GraduationCap,
   MapPin,
@@ -19,13 +20,20 @@ import {
 import {
   buildFacultyDirectory,
   computeExamStats,
+  getExamTimingInfo,
   getNextRoutineSlot,
   normalizeLectureKind,
   resolveFacultyName,
   sanitizeFacultyName,
   toLocalIsoDate,
 } from '@/lib/attendance-math';
-import { formatDateDdMmYyyy, formatFeeType, formatPct, toTitleCase } from '@/lib/format';
+import {
+  detectSlashDateOrder,
+  formatDateDdMmYyyy,
+  formatFeeType,
+  formatPct,
+  toTitleCase,
+} from '@/lib/format';
 
 function formatMins24h(mins: number): string {
   const h = Math.floor(mins / 60);
@@ -52,7 +60,7 @@ interface TodayViewProps {
  * Today Tab:
  * - Dark Attendance overview card placed cleanly above Today schedule
  * - Expandable live lecture card in glossy Blue glass (#2D46C9)
- * - Up-Coming Exams countdown and campus Events
+ * - Upcoming Exams countdown and campus Events
  */
 export function TodayView({
   snapshot,
@@ -66,25 +74,26 @@ export function TodayView({
   onNavigate,
   onDismissFeeAlert,
 }: TodayViewProps) {
-  const [clockText, setClockText] = useState(() =>
-    new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const clockText = new Date(nowMs).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      setClockText(
-        new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      );
+      setNowMs(Date.now());
     }, 30000);
     return () => window.clearInterval(id);
   }, []);
 
-  const todayDayIdx = new Date().getDay();
+  const now = new Date(nowMs);
+  const todayDayIdx = now.getDay();
   const todayRoutine = snapshot.weeklyRoutine
     .filter((slot) => slot.dayIndex === todayDayIdx)
     .sort((a, b) => a.startMins - b.startMins);
 
-  const { live, next } = getNextRoutineSlot(todayRoutine);
+  const { live, next } = getNextRoutineSlot(todayRoutine, now);
 
   const pendingFees = snapshot.fees.filter((f) => f.status === 'pending');
   const pendingAmount = pendingFees.reduce((sum, f) => sum + f.amount, 0);
@@ -98,11 +107,13 @@ export function TodayView({
     ? (overallPresent / overallTotal) * 100
     : snapshot.overallPortalPct;
   const erpMissed = hasCounts ? Math.max(0, overallTotal - overallPresent) : 0;
-  const todayIso = toLocalIsoDate();
+  const todayIso = toLocalIsoDate(now);
   const examStats = computeExamStats(snapshot.exams);
+  const todayExams = examStats.sorted
+    .filter((ex) => ex.isoDate === todayIso)
+    .map((ex) => ({ exam: ex, timing: getExamTimingInfo(ex, now) }))
+    .sort((a, b) => a.timing.startMins - b.timing.startMins);
   const upcomingExams = examStats.sorted.filter((ex) => !ex.isoDate || ex.isoDate >= todayIso);
-
-  const now = new Date();
   const nowMins = now.getHours() * 60 + now.getMinutes();
 
   const statusColor =
@@ -167,6 +178,10 @@ export function TodayView({
     return null;
   })();
 
+
+  const eventDateOrder = detectSlashDateOrder(
+    snapshot.events.flatMap((ev) => [ev.fromDate, ev.toDate]),
+  );
 
   return (
     <div className="space-y-5">
@@ -296,8 +311,7 @@ export function TodayView({
               <div>
                 <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-ink)]">Today</h2>
                 <p className="text-xs text-[var(--text-mute)] mt-0.5 tnum">
-                  {todayHeaderStr} · {todayRoutine.length}{' '}
-                  {todayRoutine.length === 1 ? 'lecture' : 'lectures'}
+                  {todayHeaderStr}
                 </p>
               </div>
               <div className="tnum font-display text-lg font-extrabold text-[#F08A38] shrink-0">
@@ -305,26 +319,200 @@ export function TodayView({
               </div>
             </div>
 
+            {todayExams.length > 0 && (
+              <div className="space-y-2.5">
+                {todayExams.map(({ exam: ex, timing }, eIdx) => {
+                  const isExamLive = timing.state === 'live';
+                  const isExamDone = timing.state === 'completed';
+                  const rawBlock = ex.blockNo
+                    ?.replace(/^block\s*(?:no\.?)?\s*:?\s*/i, '')
+                    .trim();
+                  const hasCleanBlock = Boolean(
+                    rawBlock &&
+                      !/^[-—]+$/.test(rawBlock) &&
+                      rawBlock.toUpperCase() !== 'TBA',
+                  );
+                  const venueLabel = hasCleanBlock
+                    ? `${ex.location} · Block ${rawBlock}`
+                    : ex.location || 'TBA';
+                  const startLabel =
+                    timing.startMins > 0 ? formatMins24h(timing.startMins) : ex.fromTime;
+                  const endLabel =
+                    timing.endMins > 0 ? formatMins24h(timing.endMins) : ex.toTime;
+
+                  return (
+                    <div
+                      key={`today-exam-${ex.subjectCode}-${ex.isoDate}-${eIdx}`}
+                      className="flex gap-3 items-stretch"
+                    >
+                      <div className="w-[46px] shrink-0 flex flex-col items-end pt-3 tnum">
+                        <span
+                          className={`text-xs font-bold leading-none ${
+                            isExamLive
+                              ? 'text-[#2D46C9] dark:text-[#6F8BFF]'
+                              : 'text-[var(--text-ink)]'
+                          }`}
+                        >
+                          {startLabel}
+                        </span>
+                        {endLabel && (
+                          <span className="text-[10px] text-[var(--text-mute)] mt-1 leading-none">
+                            {endLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        {isExamLive ? (
+                          <div
+                            className="relative rounded-[22px] p-4 overflow-hidden isolation-isolate [transform:translateZ(0)] border border-white/20"
+                            style={{
+                              background:
+                                'linear-gradient(145deg, #2D46C9 0%, #2439AC 100%)',
+                              color: '#FFFFFF',
+                            }}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="font-watermark pointer-events-none select-none absolute right-3 bottom-4 text-[44px] sm:text-[48px] leading-none text-white/[0.17]"
+                            >
+                              {ex.subjectShort}
+                            </span>
+
+                            <div className="relative z-10 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide text-white/95">
+                                  <span className="h-2 w-2 rounded-full bg-white animate-pulse shrink-0" />
+                                  Exam happening now
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold bg-white/15 text-white border border-white/25">
+                                    Live
+                                  </span>
+                                  <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold tnum bg-white/20 text-white">
+                                    {timing.minsRemaining} min left
+                                  </span>
+                                </div>
+                              </div>
+
+                              <h3 className="font-display text-base sm:text-lg font-extrabold leading-snug tracking-tight pr-16 text-white">
+                                {ex.subjectName}
+                              </h3>
+
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-white/90 pr-16">
+                                <span className="inline-flex items-center gap-1.5 shrink-0">
+                                  <MapPin className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{venueLabel}</span>
+                                </span>
+                                <span className="inline-flex items-center gap-1.5 shrink-0 tnum">
+                                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    {ex.fromTime} to {ex.toTime}
+                                  </span>
+                                </span>
+                              </div>
+
+                              <div className="h-1.5 w-full rounded-full overflow-hidden bg-white/25">
+                                <div
+                                  className="bar-fill h-full rounded-full bg-white"
+                                  style={{
+                                    transform: `scaleX(${Math.max(0.04, Math.min(1, timing.progressPct / 100))})`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="spine-inset border border-[var(--border-subtle)] !rounded-[20px] p-3.5 space-y-2 hover:bg-[var(--bg-inset-hover)] transition-all duration-200">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="shrink-0 rounded-full bg-[var(--bg-paper)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-ink)]">
+                                  {ex.subjectShort}
+                                </span>
+                                <span className="shrink-0 rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--brand-spine)]">
+                                  {ex.examType}
+                                </span>
+                              </div>
+                              {isExamDone ? (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                                  style={{
+                                    color: 'var(--status-safe)',
+                                    backgroundColor: 'var(--status-safe-bg)',
+                                  }}
+                                >
+                                  <Check className="h-3 w-3" />
+                                  Completed
+                                </span>
+                              ) : (
+                                <span
+                                  className="inline-block rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                                  style={{
+                                    color: 'var(--brand-spine)',
+                                    backgroundColor: 'var(--brand-soft)',
+                                  }}
+                                >
+                                  Up next
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="font-display text-[14.5px] sm:text-[15px] font-bold leading-snug break-words text-[var(--text-ink)]">
+                              {ex.subjectName}
+                            </h3>
+
+                            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5 text-[11.5px] text-[var(--text-mute)]">
+                              <span className="inline-flex items-center gap-1.5 shrink-0 font-semibold text-[var(--text-secondary)]">
+                                <MapPin className="h-3.5 w-3.5 text-[#F08A38] shrink-0" />
+                                {venueLabel}
+                              </span>
+                              <span className="tnum inline-flex items-center gap-1.5 shrink-0">
+                                <Clock className="h-3.5 w-3.5 shrink-0" />
+                                {ex.fromTime} to {ex.toTime}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {todayRoutine.length === 0 ? (
-              <div className="py-6 px-3 text-center space-y-3">
+              todayExams.length === 0 ? (
+              <div
+                className={`py-6 px-3 text-center ${
+                  nextScheduledDay || upcomingExams[0] ? 'space-y-3' : 'space-y-3.5'
+                }`}
+              >
                 <CheckCircle2 className="mx-auto h-7 w-7" style={{ color: 'var(--status-safe)' }} />
-                <div className="space-y-1">
-                  <div className="text-sm font-bold text-[var(--text-ink)]">
-                    {todayHoliday ? `Holiday · ${todayHoliday.title}` : 'No Lectures for Today'}
+                {nextScheduledDay || upcomingExams[0] ? (
+                  <div className="space-y-1">
+                    <div className="text-sm font-bold text-[var(--text-ink)]">
+                      {todayHoliday ? `Holiday · ${todayHoliday.title}` : 'All Clear for Today'}
+                    </div>
+                    <p className="text-xs text-[var(--text-mute)]">
+                      {nextScheduledDay
+                        ? `Next Lecture: ${nextScheduledDay.dayName} - ${nextScheduledDay.firstSlot.subjectShort} at ${
+                            nextScheduledDay.firstSlot.startMins > 0
+                              ? formatMins24h(nextScheduledDay.firstSlot.startMins)
+                              : nextScheduledDay.firstSlot.timeRange
+                          } (${nextScheduledDay.count} lectures)`
+                        : `Next Exam: ${upcomingExams[0].subjectShort} on ${formatDateDdMmYyyy(upcomingExams[0].isoDate || upcomingExams[0].dateStr)}`}
+                    </p>
                   </div>
-                  <p className="text-xs text-[var(--text-mute)]">
-                    {nextScheduledDay
-                      ? `Next Lecture: ${nextScheduledDay.dayName} - ${nextScheduledDay.firstSlot.subjectShort} at ${
-                          nextScheduledDay.firstSlot.startMins > 0
-                            ? formatMins24h(nextScheduledDay.firstSlot.startMins)
-                            : nextScheduledDay.firstSlot.timeRange
-                        } (${nextScheduledDay.count} lectures)`
-                      : upcomingExams[0]
-                        ? `Next Exam: ${upcomingExams[0].subjectShort} on ${formatDateDdMmYyyy(upcomingExams[0].isoDate || upcomingExams[0].dateStr)}`
-                        : 'Your Schedule is clear for Today.'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                ) : (
+                  <div className="text-sm font-bold text-[var(--text-ink)]">
+                    {todayHoliday ? `Holiday · ${todayHoliday.title}` : 'All Clear for Today'}
+                  </div>
+                )}
+                <div
+                  className={`flex flex-wrap items-center justify-center gap-2 ${
+                    nextScheduledDay || upcomingExams[0] ? 'pt-1' : ''
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => onNavigate('routine')}
@@ -343,6 +531,7 @@ export function TodayView({
                   </button>
                 </div>
               </div>
+              ) : null
             ) : (
               <div className="space-y-2.5">
                 {todayRoutine.map((slot, idx) => {
@@ -707,9 +896,29 @@ export function TodayView({
 
             <div className="flex items-center justify-between pt-3 border-t border-[var(--border-rule)] text-xs">
               <span className="text-[var(--text-mute)] tnum">
-                {snapshot.todayLectures.length > 0
-                  ? `${snapshot.todayLectures.filter((l) => l.status === 'Present').length}/${snapshot.todayLectures.length} attended today`
-                  : `${todayRoutine.length} ${todayRoutine.length === 1 ? 'lecture' : 'lectures'}`}
+                {(() => {
+                  const parts: string[] = [];
+                  if (snapshot.todayLectures.length > 0) {
+                    const attendedCount = snapshot.todayLectures.filter(
+                      (l) => l.status === 'Present',
+                    ).length;
+                    parts.push(
+                      `${attendedCount}/${snapshot.todayLectures.length} attended today`,
+                    );
+                  } else if (todayRoutine.length > 0) {
+                    parts.push(
+                      `${todayRoutine.length} ${todayRoutine.length === 1 ? 'lecture' : 'lectures'}`,
+                    );
+                  }
+                  if (todayExams.length > 0) {
+                    parts.push(
+                      `${todayExams.length} ${todayExams.length === 1 ? 'exam' : 'exams'}`,
+                    );
+                  }
+                  return parts.length > 0
+                    ? parts.join(' · ')
+                    : 'No lectures or exams';
+                })()}
               </span>
               <button
                 type="button"
@@ -725,15 +934,15 @@ export function TodayView({
 
         </div>
 
-        {/* Right Side: Up-Coming Exams + Events */}
+        {/* Right Side: Upcoming Exams + Events */}
         <div className="lg:col-span-4 space-y-4">
 
-          {/* Up-Coming Exams Card (All upcoming subjects with short code & standout date) */}
+          {/* Upcoming Exams Card (All upcoming subjects with short code & standout date) */}
           <section className="spine-card p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-[var(--text-ink)] inline-flex items-center gap-1.5">
                 <GraduationCap className="h-4 w-4 text-[var(--brand-spine)]" />
-                Up-Coming Exams
+                Upcoming Exams
               </h3>
               <button
                 type="button"
@@ -750,34 +959,54 @@ export function TodayView({
               </p>
             ) : (
               <div className="space-y-2 max-h-[280px] lg:max-h-none overflow-y-auto lg:overflow-visible pr-1 lg:pr-0 glass-scrollbar">
-                {upcomingExams.map((ex) => {
-                  const dateMs = new Date(`${ex.isoDate}T00:00:00`).getTime();
-                  const todayStart = new Date();
-                  todayStart.setHours(0, 0, 0, 0);
-                  const daysAway = Number.isNaN(dateMs)
-                    ? null
-                    : Math.max(0, Math.round((dateMs - todayStart.getTime()) / 86400000));
+                {upcomingExams.map((ex, idx) => {
+                  const timing = getExamTimingInfo(ex, now);
+                  const isExamLive = timing.state === 'live';
+                  const isExamDone = timing.state === 'completed';
 
                   return (
                     <div
-                      key={`${ex.subjectCode}-${ex.isoDate}`}
-                      className="spine-inset border border-[var(--border-subtle)] p-3 flex items-center justify-between gap-3"
+                      key={`${ex.subjectCode}-${ex.isoDate || ex.dateStr}-${idx}`}
+                      className={`spine-inset border p-3 flex items-center justify-between gap-3 ${
+                        isExamLive
+                          ? 'border-[#2D46C9]/55 ring-1 ring-[#2D46C9]/30'
+                          : 'border-[var(--border-subtle)]'
+                      }`}
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-extrabold text-[var(--text-ink)]">
                             {ex.subjectShort}
                           </span>
-                          {daysAway !== null && (
+                          {isExamLive ? (
+                            <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tnum bg-[#2D46C9]/15 text-[#2D46C9] dark:text-[#6F8BFF]">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#2D46C9] dark:bg-[#6F8BFF] animate-pulse" />
+                              Live · {timing.minsRemaining}m
+                            </span>
+                          ) : isExamDone ? (
                             <span
-                              className="rounded-full px-2 py-0.5 text-[10px] font-bold tnum"
+                              className="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold"
                               style={{
-                                color: 'var(--brand-spine)',
-                                backgroundColor: 'var(--brand-soft)',
+                                color: 'var(--status-safe)',
+                                backgroundColor: 'var(--status-safe-bg)',
                               }}
                             >
-                              {daysAway === 0 ? 'Today' : `${daysAway}d`}
+                              <Check className="h-2.5 w-2.5" />
+                              Completed
                             </span>
+                          ) : (
+                            timing.daysAway !== null &&
+                            timing.daysAway >= 0 && (
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[10px] font-bold tnum"
+                                style={{
+                                  color: 'var(--brand-spine)',
+                                  backgroundColor: 'var(--brand-soft)',
+                                }}
+                              >
+                                {timing.daysAway === 0 ? 'Today' : `${timing.daysAway}d`}
+                              </span>
+                            )
                           )}
                         </div>
                         <div className="tnum text-[11px] text-[var(--text-mute)] truncate">
@@ -786,7 +1015,15 @@ export function TodayView({
                         </div>
                       </div>
 
-                      <div className="shrink-0 rounded-[14px] bg-[var(--brand-spine)] text-white px-3 py-1.5 text-center shadow-sm">
+                      <div
+                        className={`shrink-0 rounded-[14px] px-3 py-1.5 text-center shadow-sm ${
+                          isExamLive
+                            ? 'bg-[#2D46C9] text-white'
+                            : isExamDone
+                              ? 'bg-[var(--bg-paper)] border border-[var(--border-rule)] text-[var(--text-secondary)]'
+                              : 'bg-[var(--brand-spine)] text-white'
+                        }`}
+                      >
                         <div className="tnum text-xs font-extrabold leading-none">
                           {formatDateDdMmYyyy(ex.isoDate || ex.dateStr)}
                         </div>
@@ -827,7 +1064,7 @@ export function TodayView({
                         {ev.title}
                       </div>
                       <div className="tnum text-[var(--text-mute)]">
-                        {formatDateDdMmYyyy(ev.fromDate)} · {ev.startTime}
+                        {formatDateDdMmYyyy(ev.fromDate, eventDateOrder)} · {ev.startTime}
                       </div>
                     </div>
                     <span className="shrink-0 rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">

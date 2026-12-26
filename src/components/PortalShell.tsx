@@ -24,6 +24,7 @@ import {
   SIDEBAR_COLLAPSED_STORAGE_KEY,
 } from '@/components/nav/DesktopSidebar';
 import { DesktopTopBar } from '@/components/nav/DesktopTopBar';
+import { NotificationsPopover } from '@/components/NotificationsPopover';
 import { PortalHeader } from '@/components/PortalHeader';
 import { DashboardSkeleton } from '@/components/Skeletons';
 import { TodayView } from '@/components/TodayView';
@@ -69,13 +70,6 @@ const TourModal = dynamic(
 const LegalPrivacySheet = dynamic(
   () =>
     import('@/components/LegalPrivacySheet').then((m) => m.LegalPrivacySheet),
-  { ssr: false },
-);
-const NotificationsPopover = dynamic(
-  () =>
-    import('@/components/NotificationsPopover').then(
-      (m) => m.NotificationsPopover,
-    ),
   { ssr: false },
 );
 
@@ -139,10 +133,13 @@ export function PortalShell() {
     verifyingPortal,
     verifyMessage,
     batchProgress,
+    lastSyncMode,
     syncWholePortal,
     syncWholePortalRef,
     fetchSingleDateLog,
     handleVerifyPortal,
+    archiveCurrentSemester,
+    deleteSemesterArchive,
     clearSyncBanner,
   } = usePortalSync({
     snapshot,
@@ -423,20 +420,13 @@ export function PortalShell() {
     }
     const base = deriveSubjectsAndTrend(snapshot);
     const sorted = [...base.subjects];
-    if (settings.subjectSort === 'low-high') {
-      sorted.sort((a, b) => a.portalPct - b.portalPct);
-    } else if (settings.subjectSort === 'high-low') {
+    if (settings.subjectSort === 'high-low') {
       sorted.sort((a, b) => b.portalPct - a.portalPct);
     } else {
-      sorted.sort((a, b) => {
-        const aRisk = a.portalPct < settings.attendanceGoal ? 0 : 1;
-        const bRisk = b.portalPct < settings.attendanceGoal ? 0 : 1;
-        if (aRisk !== bRisk) return aRisk - bRisk;
-        return a.portalPct - b.portalPct;
-      });
+      sorted.sort((a, b) => a.portalPct - b.portalPct);
     }
     return { ...base, subjects: sorted };
-  }, [snapshot, settings.subjectSort, settings.attendanceGoal]);
+  }, [snapshot, settings.subjectSort]);
 
   const logDaysCount = useMemo(() => {
     if (!snapshot) return 0;
@@ -546,7 +536,7 @@ export function PortalShell() {
         : 'tab-enter';
 
   return (
-    <div className="min-h-dvh relative bg-[var(--bg-ground)] md:flex md:min-h-dvh">
+    <div className="min-h-dvh relative bg-[var(--bg-ground)] lg:flex lg:min-h-dvh">
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
         <div className="tab-pattern-overlay" />
       </div>
@@ -589,7 +579,7 @@ export function PortalShell() {
         />
 
         <PortalHeader
-          className="md:hidden"
+          className="lg:hidden"
           studentName={snapshot.identity.name}
           courseAndSem={courseAndSem}
           initials={initials}
@@ -618,7 +608,7 @@ export function PortalShell() {
 
         {/* Main Scrollable Content */}
         <main
-          className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pt-5 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] md:pb-8 space-y-5"
+          className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pt-5 pb-[calc(6.25rem+env(safe-area-inset-bottom,0px))] lg:pb-8 space-y-5"
           onTouchStart={swipe.onMainTouchStart}
           onTouchMove={swipe.onMainTouchMove}
           onTouchEnd={swipe.onMainTouchEnd}
@@ -681,7 +671,7 @@ export function PortalShell() {
         )}
 
         {isInsideMoreSubpage && (
-          <div className="flex items-center justify-between gap-3 md:hidden">
+          <div className="flex items-center justify-between gap-3 lg:hidden">
             <button
               type="button"
               onClick={() => navigateTo('more')}
@@ -724,6 +714,7 @@ export function PortalShell() {
               semesterStart={settings.semesterStart}
               isDark={isDarkTheme}
               animateKey={tabAnimKeys.attendance}
+              onArchiveSemester={(label) => void archiveCurrentSemester(label)}
             />
           )}
 
@@ -763,6 +754,7 @@ export function PortalShell() {
               isSyncing={isSyncing}
               syncStage={syncStage}
               batchProgress={batchProgress}
+              lastSyncMode={lastSyncMode}
               syncToast={syncToast}
               onSyncNow={() => void syncWholePortal({ mode: 'quick', forceRebuild: false })}
               onFullSync={() => void syncWholePortal({ mode: 'full', forceRebuild: true })}
@@ -771,14 +763,17 @@ export function PortalShell() {
               onVerifyPortal={() => void handleVerifyPortal()}
               onOpenTour={() => setTourOpen(true)}
               onOpenPrivacy={() => setPrivacyOpen(true)}
+              onArchiveSemester={(label) => void archiveCurrentSemester(label)}
+              onDeleteArchive={(semKey) => void deleteSemesterArchive(semKey)}
               animateKey={tabAnimKeys[activePage]}
             />
           )}
         </div>
         </main>
 
+        <div className="lg:hidden mobile-dock-backdrop" aria-hidden="true" />
         <FloatingDock
-          className="md:hidden"
+          className="lg:hidden"
           activeDockId={activeDockId}
           dockScrubHoverId={swipe.dockScrubHoverId}
           dockRef={swipe.dockRef}

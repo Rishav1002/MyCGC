@@ -17,7 +17,7 @@ export function computeSyncProgress(
   isSyncing: boolean,
   batchProgress: BatchProgress | null | undefined,
   indeterminatePct: number,
-  basePct = 18,
+  basePct = 36,
 ): { hasBatch: boolean; syncProgress: number } {
   if (!isSyncing) return { hasBatch: false, syncProgress: 0 };
   const hasBatch = Boolean(batchProgress && batchProgress.total > 0);
@@ -32,8 +32,9 @@ export function computeSyncProgress(
 }
 
 /**
- * Shared sync progress state for both DesktopTopBar (SyncSplitButton) and Mobile More hero card.
- * Smoothly steps indeterminate progress during Quick Sync / handshake and maps Full Sync batchProgress.
+ * Monotonic sync progress helper:
+ * - During login/handshake (before batchProgress): gently advances 14% -> 36%
+ * - During batch sync: continues smoothly from 36% -> 100% without resetting to 0
  */
 export function useSyncProgress(
   isSyncing: boolean,
@@ -41,9 +42,9 @@ export function useSyncProgress(
   options: UseSyncProgressOptions = {},
 ): { hasBatch: boolean; syncProgress: number } {
   const {
-    basePct = 18,
-    indeterminateStart = 22,
-    indeterminateCap = 84,
+    basePct = 36,
+    indeterminateStart = 14,
+    indeterminateCap = 36,
   } = options;
   const hasBatch = Boolean(batchProgress && batchProgress.total > 0);
   const [indeterminatePct, setIndeterminatePct] = useState(indeterminateStart);
@@ -63,9 +64,9 @@ export function useSyncProgress(
       setIndeterminatePct((prev) =>
         prev >= indeterminateCap
           ? indeterminateCap
-          : Math.min(indeterminateCap, prev + 7),
+          : Math.min(indeterminateCap, prev + 3),
       );
-    }, 180);
+    }, 220);
 
     return () => {
       window.cancelAnimationFrame(resetId);

@@ -199,7 +199,7 @@ export function DesktopSidebar({
   return (
     <aside
       aria-label="Desktop workspace navigation"
-      className={`hidden md:flex flex-col sticky top-0 h-dvh shrink-0 z-30 glass-topbar !border-b-0 border-r border-[var(--border-rule)] transition-[width] duration-200 motion-reduce:transition-none ${
+      className={`hidden lg:flex flex-col sticky top-0 h-dvh shrink-0 z-30 glass-topbar !border-b-0 border-r border-[var(--border-rule)] transition-[width] duration-200 motion-reduce:transition-none ${
         collapsed ? 'w-[72px]' : 'w-[244px]'
       }`}
     >

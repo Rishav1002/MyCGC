@@ -26,7 +26,9 @@ import type {
 } from '@/types/portal';
 import {
   formatFacultyDisplayName,
+  isBetterFacultyName,
   isFullFacultyName,
+  normalizeSemesterLabel,
   parseFlexibleDateToIso,
   parseTimeRange,
   sanitizeFacultyName,
@@ -79,8 +81,16 @@ export function parseDashboard(html: string) {
     const title = clean($(row).find('.club-icon-title h3').text());
     if (!title) return;
     const dtls = $(row).find('.club-dtl').map((_, el) => clean($(el).text())).get();
-    const [fromDate = '', startTime = '', toDate = '', endTime = ''] = dtls;
-    const isoDate = parseFlexibleDateToIso(fromDate) || fromDate;
+    const [rawFrom = '', startTime = '', rawTo = '', endTime = ''] = dtls;
+    // CGC ERP dashboard Events rows use MM/DD/YYYY (e.g. 01/14/2027 = 14 Jan 2027).
+    const fromIso = parseFlexibleDateToIso(rawFrom, 'mdy');
+    const toIso = parseFlexibleDateToIso(rawTo, 'mdy');
+    const toDmy = (iso: string, fallback: string) => {
+      const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      return m ? `${m[3]}/${m[2]}/${m[1]}` : fallback;
+    };
+    const fromDate = toDmy(fromIso, rawFrom);
+    const toDate = toDmy(toIso, rawTo);
     events.push({
       id: `ev-${idx}`,
       title,
@@ -88,7 +98,7 @@ export function parseDashboard(html: string) {
       startTime,
       toDate,
       endTime,
-      isoDate,
+      isoDate: fromIso || fromDate,
       category: classifyEventCategory(title),
     });
   });
@@ -571,17 +581,104 @@ export function extractFacultyMapFromHtml(html: string): Record<string, string> 
       if (/^\d{1,3}$/.test(cellText)) continue;
       if (cellText.length <= 80) {
         const key = cellText.toUpperCase();
-        if (!out[key] || formattedFac.length > out[key].length) {
+        if (isBetterFacultyName(formattedFac, out[key])) {
           out[key] = formattedFac;
         }
-        const m = cellText.match(/^([A-Za-z0-9]+)\s*\(\s*([^)]+)\s*\)$/);
+        const m = cellText.match(/^([A-Za-z0-9-]+)\s*\(\s*([^)]+)\s*\)$/);
         if (m) {
-          out[m[1].toUpperCase()] = formattedFac;
-          out[m[2].toUpperCase()] = formattedFac;
+          const shortKey = m[1].toUpperCase();
+          const courseKey = m[2].toUpperCase();
+          if (isBetterFacultyName(formattedFac, out[shortKey])) {
+            out[shortKey] = formattedFac;
+          }
+          if (isBetterFacultyName(formattedFac, out[courseKey])) {
+            out[courseKey] = formattedFac;
+          }
         }
       }
     }
   });
+
+  return out;
+}
+
+/**
+ * Extracts full faculty names from the `StudentHome.aspx` sidebar `Faculties` avatars/tooltips,
+ * which follow the format: `"DR. SALONI MANHAS - FAI ( MCA110426 ),MMP ( MMP2025 )"`.
+ * Returns a map keyed by both `shortCode.toUpperCase()` and `courseCode.toUpperCase()`.
+ */
+export function extractAcademicSidebarFaculties(html: string): Record<string, string> {
+  const $ = cheerio.load(html);
+  const out: Record<string, string> = {};
+  const entryRe = /^(.+?)\s*[-–—]\s*(.+\([^)]+\).*)$/;
+  const subPairRe = /([A-Za-z0-9-]+)\s*\(\s*([^)]+?)\s*\)/g;
+  const docHrefRe = /\.(?:pdf|docx?|pptx?|zip)(?:[?#]|$)|download/i;
+
+  const isExcludedNode = (node: ReturnType<typeof $>): boolean => {
+    if (
+      node.closest(
+        '.stdnt-sub-cols, [id*="econtent" i], [class*="econtent" i], [id*="assign" i], [class*="assign" i], [id*="document" i], [class*="document" i]',
+      ).length > 0
+    ) {
+      return true;
+    }
+    const anchor = node.is('a') ? node : node.closest('a');
+    if (anchor.length > 0 && docHrefRe.test(anchor.attr('href') || '')) {
+      return true;
+    }
+    return false;
+  };
+
+  const absorbCandidate = (raw: string | undefined) => {
+    if (!raw) return;
+    const cleaned = clean(raw);
+    if (!cleaned || cleaned.length > 320 || !cleaned.includes('(')) return;
+    const m = cleaned.match(entryRe);
+    if (!m) return;
+    const facSanitized = sanitizeFacultyName(m[1]);
+    if (!facSanitized || !isFullFacultyName(facSanitized)) return;
+    const formattedFac = formatFacultyDisplayName(facSanitized);
+
+    const pairs = Array.from(m[2].matchAll(subPairRe));
+    for (const pair of pairs) {
+      const shortKey = clean(pair[1]).toUpperCase();
+      const courseKey = clean(pair[2]).toUpperCase();
+      if (shortKey && isBetterFacultyName(formattedFac, out[shortKey])) {
+        out[shortKey] = formattedFac;
+      }
+      if (courseKey && isBetterFacultyName(formattedFac, out[courseKey])) {
+        out[courseKey] = formattedFac;
+      }
+    }
+  };
+
+  const tooltipSelector =
+    '[title], [data-original-title], [data-bs-original-title], [aria-label], img[alt]';
+
+  // Pass 1: prioritize tooltips inside explicit faculty sidebar containers
+  const facultyContainers = $('[id*="facult" i], [class*="facult" i]');
+  facultyContainers.find(tooltipSelector).add(facultyContainers.filter(tooltipSelector)).each((_, el) => {
+    const node = $(el);
+    if (isExcludedNode(node)) return;
+    absorbCandidate(node.attr('title'));
+    absorbCandidate(node.attr('data-original-title'));
+    absorbCandidate(node.attr('data-bs-original-title'));
+    absorbCandidate(node.attr('aria-label'));
+    absorbCandidate(node.attr('alt'));
+  });
+
+  // Pass 2: fallback to avatar/link/badge tooltips elsewhere (strictly excluding cards/assignments/e-content/downloads)
+  $('img[title], img[data-original-title], img[data-bs-original-title], img[alt], a[title], a[data-original-title], a[data-bs-original-title], span[title], span[data-original-title], span[data-bs-original-title]').each(
+    (_, el) => {
+      const node = $(el);
+      if (isExcludedNode(node)) return;
+      absorbCandidate(node.attr('title'));
+      absorbCandidate(node.attr('data-original-title'));
+      absorbCandidate(node.attr('data-bs-original-title'));
+      absorbCandidate(node.attr('aria-label'));
+      absorbCandidate(node.attr('alt'));
+    },
+  );
 
   return out;
 }
@@ -745,9 +842,112 @@ export function parseFeesPaid(html: string): FeeItem[] {
   return items;
 }
 
+export interface ResultSemesterTab {
+  semester: string;
+  eventTarget: string;
+  eventArg: string;
+  isActive: boolean;
+}
+
+/**
+ * Extracts semester tab postback targets from `StudentResult.aspx`
+ * (e.g. `__doPostBack('ctl00$ContentPlaceHolder1$rpSem$ctl00$btnSem', '')`).
+ */
+export function extractResultSemesterTabs(html: string): ResultSemesterTab[] {
+  const $ = cheerio.load(html);
+  const tabs: ResultSemesterTab[] = [];
+  const seen = new Set<string>();
+
+  $(
+    '#ctl00_ContentPlaceHolder1_UpdatePanel2 ul.nav-tabs li a, ul.nav-tabs li a[id*="btnSem" i], a[id*="rpSem"][id*="btnSem" i]',
+  ).each((_, el) => {
+    const a = $(el);
+    const label = clean(a.text());
+    const href = a.attr('href') || '';
+    const postback = href.match(/__doPostBack\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]*)['"]\s*\)/);
+    if (!postback) return;
+    const eventTarget = postback[1];
+    const eventArg = postback[2] || '';
+    if (seen.has(eventTarget)) return;
+    seen.add(eventTarget);
+    const li = a.closest('li');
+    const isActive = li.hasClass('active') || a.hasClass('active');
+    tabs.push({
+      semester: normalizeSemesterLabel(label) || label || `Sem ${tabs.length + 1}`,
+      eventTarget,
+      eventArg,
+      isActive,
+    });
+  });
+
+  return tabs;
+}
+
+export interface FinalResultTarget {
+  semester: string;
+  kind: 'postback' | 'select';
+  target: string;
+  value: string;
+  isActive: boolean;
+}
+
+/**
+ * Extracts semester tabs/dropdown postback targets from `FinalResult.aspx`
+ * so previous semesters' provisional results are also retrieved on sync.
+ */
+export function extractFinalResultPostbackTargets(html: string): FinalResultTarget[] {
+  const $ = cheerio.load(html);
+  const targets: FinalResultTarget[] = [];
+  const seen = new Set<string>();
+
+  $('ul.nav-tabs li a[href*="__doPostBack"], a[id*="btnSem" i][href*="__doPostBack"]').each(
+    (_, el) => {
+      const a = $(el);
+      const label = clean(a.text());
+      const href = a.attr('href') || '';
+      const pb = href.match(/__doPostBack\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]*)['"]\s*\)/);
+      if (!pb) return;
+      const key = `pb:${pb[1]}:${pb[2]}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      targets.push({
+        semester: normalizeSemesterLabel(label) || label || `Sem ${targets.length + 1}`,
+        kind: 'postback',
+        target: pb[1],
+        value: pb[2] || '',
+        isActive: a.closest('li').hasClass('active') || a.hasClass('active'),
+      });
+    },
+  );
+
+  $('select[id*="ddlSem" i], select[id*="Semester" i]').each((_, sel) => {
+    const selectEl = $(sel);
+    const name = selectEl.attr('name') || '';
+    if (!name) return;
+    selectEl.find('option').each((__, opt) => {
+      const val = $(opt).attr('value') ?? '';
+      const text = clean($(opt).text());
+      if (!val || val === '0' || /^select/i.test(text)) return;
+      const key = `sel:${name}:${val}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      targets.push({
+        semester: normalizeSemesterLabel(text || val) || text || val,
+        kind: 'select',
+        target: name,
+        value: val,
+        isActive: $(opt).attr('selected') !== undefined,
+      });
+    });
+  });
+
+  return targets;
+}
+
 export function parseResults(html: string): ExamResultGroup[] {
   const $ = cheerio.load(html);
-  const activeSem = clean($('#ctl00_ContentPlaceHolder1_UpdatePanel2 ul.nav-tabs li.active a').text()) || 'SEM 1';
+  const rawSem = clean($('#ctl00_ContentPlaceHolder1_UpdatePanel2 ul.nav-tabs li.active a').text());
+  const activeSem = normalizeSemesterLabel(rawSem) || rawSem || 'Sem 1';
   const groups: ExamResultGroup[] = [];
 
   $('#ctl00_ContentPlaceHolder1_divExamTypes .accordion').each((_, acc) => {
@@ -798,14 +998,14 @@ export function parseFinalResultPage(html: string): FinalProvisionalResult[] {
   const $ = cheerio.load(html);
   const results: FinalProvisionalResult[] = [];
 
-  const semHeading =
-    clean(
-      $(
-        '#ctl00_ContentPlaceHolder1_lblSemester, #ctl00_ContentPlaceHolder1_ddlSemester option:selected, .nav-tabs li.active a',
-      )
-        .first()
-        .text(),
-    ) || 'Latest Semester';
+  const rawSemHeading = clean(
+    $(
+      '#ctl00_ContentPlaceHolder1_lblSemester, #ctl00_ContentPlaceHolder1_ddlSemester option:selected, .nav-tabs li.active a',
+    )
+      .first()
+      .text(),
+  );
+  const semHeading = normalizeSemesterLabel(rawSemHeading) || rawSemHeading || 'Latest Semester';
   const examSession = clean(
     $(
       '#ctl00_ContentPlaceHolder1_lblExamName, #ctl00_ContentPlaceHolder1_lblSession, #ctl00_ContentPlaceHolder1_lblAcademicYear',
@@ -918,31 +1118,111 @@ export function parseExamDatesheet(html: string): ExamDateItem[] {
   return items;
 }
 
-export function parseAcademicHome(html: string): AcademicHubData {
+export function parseAcademicHome(
+  html: string,
+): AcademicHubData & { sidebarFaculties: Record<string, string> } {
   const $ = cheerio.load(html);
   const totalAssignments = parseNumber(clean($('#ctl00_ContentPlaceHolder1_TootalAssign').text()));
   const submittedAssignments = parseNumber(clean($('#ctl00_ContentPlaceHolder1_TootalAssignDon').text()));
 
+  const semHeaderRe = /\bsem(?:ester)?\.?\s*[-:]?\s*(\d{1,2}|viii|vii|vi|iv|iii|ii|ix|x|v|i)\b/i;
+  const subPairRe = /([A-Za-z0-9-]+)\s*\(\s*([^)]+?)\s*\)/g;
+  const extractSemFromText = (raw: string): string | undefined => {
+    const match = clean(raw).match(semHeaderRe);
+    if (!match) return undefined;
+    const norm = normalizeSemesterLabel(`Sem ${match[1]}`);
+    return norm || undefined;
+  };
+
+  // Build exact subject -> semester map from the left sidebar collapsible semester groups
+  const sidebarSemByCode = new Map<string, string>();
+  const registerPairsFromContainer = (container: ReturnType<typeof $>, sem: string) => {
+    if (!container.length || container.find('.stdnt-sub-cols').length > 0) return;
+    container.find('a, li, span, div').each((_, itemEl) => {
+      const node = $(itemEl);
+      if (node.children('ul, ol, table, section, div').length > 0) return;
+      const text = clean(node.text());
+      if (!text || text.length > 120 || !text.includes('(')) return;
+      for (const pair of text.matchAll(subPairRe)) {
+        const shortKey = clean(pair[1]).toUpperCase();
+        const courseKey = clean(pair[2]).toUpperCase();
+        if (courseKey && !sidebarSemByCode.has(courseKey)) {
+          sidebarSemByCode.set(courseKey, sem);
+        }
+        if (shortKey && !sidebarSemByCode.has(shortKey)) {
+          sidebarSemByCode.set(shortKey, sem);
+        }
+      }
+    });
+  };
+
+  $('a, button, summary, h1, h2, h3, h4, h5, h6, .panel-title, .panel-heading, .accordion-header, li > span, li > div').each(
+    (_, triggerEl) => {
+      const trigger = $(triggerEl);
+      if (trigger.find('.stdnt-sub-cols, a[id$="_aTagSubjectSyllabus"]').length > 0) return;
+      if (trigger.children('ul, ol, section, table').length > 0) return;
+      const triggerText = clean(trigger.text());
+      if (!triggerText || triggerText.length > 60) return;
+      const sem = extractSemFromText(triggerText);
+      if (!sem) return;
+
+      // 1. Explicit collapse/tab target via href="#..." / data-target="#..." / data-bs-target="#..."
+      const rawTarget =
+        trigger.attr('href') ||
+        trigger.attr('data-bs-target') ||
+        trigger.attr('data-target') ||
+        '';
+      if (rawTarget.startsWith('#') && rawTarget.length > 1) {
+        const targetId = rawTarget.slice(1);
+        const targetEl = $('[id]')
+          .filter((_, el) => $(el).attr('id') === targetId)
+          .first();
+        if (targetEl.length && targetEl.find('.stdnt-sub-cols').length === 0) {
+          registerPairsFromContainer(targetEl, sem);
+          return;
+        }
+      }
+
+      // 2. Direct sibling list / collapse container
+      const nextSibling = trigger.next('ul, ol, .collapse, .panel-collapse, .panel-body, .accordion-collapse, div');
+      if (nextSibling.length && nextSibling.find('.stdnt-sub-cols').length === 0 && nextSibling.text().includes('(')) {
+        registerPairsFromContainer(nextSibling, sem);
+        return;
+      }
+
+      // 3. Enclosing li / panel / accordion-item / details wrapper
+      const wrapper = trigger.closest('li, .panel, .accordion-item, .card, details');
+      if (wrapper.length && wrapper.find('.stdnt-sub-cols').length === 0) {
+        const nested = wrapper.find('> ul, > ol, > .collapse, > .panel-collapse, > .panel-body, > .accordion-collapse, > .accordion-body');
+        registerPairsFromContainer(nested.length ? nested : wrapper, sem);
+      }
+    },
+  );
+
+  // Extract authoritative full faculty names from sidebar Faculties avatars/tooltips
+  const sidebarFaculties = extractAcademicSidebarFaculties(html);
+
   const subjects: AcademicSubjectHub[] = [];
-  $('.stdnt-sub-cols > .well').each((_, card) => {
-    const anchor = $(card).find('a[id$="_aTagSubjectSyllabus"]');
+  $('.stdnt-sub-cols > .well').each((_, node) => {
+    const el = $(node);
+    const anchor = el.find('a[id$="_aTagSubjectSyllabus"]');
     if (!anchor.length) return;
     const fullName = clean(anchor.find('span').text());
     const headerClone = anchor.clone();
     headerClone.find('span, i').remove();
     const codePart = clean(headerClone.text());
-    const m = codePart.match(/^([A-Za-z0-9]+)\s*\(\s*([^)]+)\s*\)$/);
+    const m = codePart.match(/^([A-Za-z0-9-]+)\s*\(\s*([^)]+)\s*\)$/);
     const shortCode = m ? m[1] : codePart;
     const courseCode = m ? m[2] : codePart;
 
-    const weeklyDays = clean($(card).find('h3.txt-blue').text());
+    const weeklyDays = clean(el.find('h3.txt-blue').text());
 
     let syllabusPct = 0;
-    const pctCandidates = $(card)
+    const pctCandidates = el
       .find('h3.txt-green, h3.txt-orange, h3.txt-red, h3.txt-yellow, h3[class*="txt-"]')
       .not('.txt-blue');
-    pctCandidates.each((__, el) => {
-      const mPct = clean($(el).text()).match(/(\d+(?:\.\d+)?)\s*%/);
+    pctCandidates.each((__, pEl) => {
+      const mPct = clean($(pEl).text()).match(/(\d+(?:\.\d+)?)\s*%/);
       if (mPct) {
         syllabusPct = Math.min(100, Math.max(0, Number(mPct[1])));
         return false;
@@ -950,11 +1230,10 @@ export function parseAcademicHome(html: string): AcademicHubData {
     });
 
     if (syllabusPct === 0) {
-      $(card)
-        .find('h1, h2, h3, h4, h5, h6, p, td, li, span, small, strong, b, div')
+      el.find('h1, h2, h3, h4, h5, h6, p, td, li, span, small, strong, b, div')
         .not('.txt-blue')
-        .each((__, el) => {
-          const txt = clean($(el).text());
+        .each((__, pEl) => {
+          const txt = clean($(pEl).text());
           if (!txt || txt.length > 80) return;
           const mPct = txt.match(/(\d+(?:\.\d+)?)\s*%/);
           if (mPct) {
@@ -965,7 +1244,7 @@ export function parseAcademicHome(html: string): AcademicHubData {
     }
 
     if (syllabusPct === 0) {
-      const cardClone = $(card).clone();
+      const cardClone = el.clone();
       cardClone.find('a[id$="_aTagSubjectSyllabus"], h3.txt-blue').remove();
       const cardTextMatch = clean(cardClone.text()).match(/(\d+(?:\.\d+)?)\s*%/);
       if (cardTextMatch) {
@@ -974,46 +1253,54 @@ export function parseAcademicHome(html: string): AcademicHubData {
     }
 
     if (syllabusPct === 0) {
-      $(card)
-        .find('[aria-valuenow], [data-percent], [data-progress], [data-value], [style*="width"], .progress-bar')
-        .each((__, el) => {
+      el.find('[aria-valuenow], [data-percent], [data-progress], [data-value], [style*="width"], .progress-bar').each(
+        (__, pEl) => {
           const attrVal =
-            $(el).attr('aria-valuenow') ??
-            $(el).attr('data-percent') ??
-            $(el).attr('data-progress') ??
-            $(el).attr('data-value');
+            $(pEl).attr('aria-valuenow') ??
+            $(pEl).attr('data-percent') ??
+            $(pEl).attr('data-progress') ??
+            $(pEl).attr('data-value');
           if (attrVal && /^\d+(?:\.\d+)?$/.test(attrVal.trim())) {
             syllabusPct = Math.min(100, Math.max(0, Number(attrVal.trim())));
             return false;
           }
-          const styleAttr = $(el).attr('style') || '';
+          const styleAttr = $(pEl).attr('style') || '';
           const widthMatch = styleAttr.match(/width\s*:\s*(\d+(?:\.\d+)?)\s*%/i);
           if (widthMatch) {
             syllabusPct = Math.min(100, Math.max(0, Number(widthMatch[1])));
             return false;
           }
-        });
+        },
+      );
     }
 
     const href = anchor.attr('href') || '#';
 
     const honorificOrLabelRe = /^(?:dr|prof|mr|mrs|ms|miss|er)\.?\s+[a-z]{2,}/i;
     let faculty = '';
-    $(card)
-      .find('[id*="faculty" i], [id*="teacher" i], [class*="faculty" i], [class*="teacher" i], p, span, small')
-      .each((__, el) => {
-        const raw = clean($(el).text());
+    el.find('[id*="faculty" i], [id*="teacher" i], [class*="faculty" i], [class*="teacher" i], p, span, small').each(
+      (__, fEl) => {
+        const raw = clean($(fEl).text());
         if (!raw || raw === fullName || raw === shortCode || raw === courseCode || raw === weeklyDays) return;
         const explicitLabel = raw.match(/^(?:faculty|teacher|instructor)\s*[:\-]\s*(.+)$/i);
         const cand = sanitizeFacultyName(explicitLabel ? explicitLabel[1] : raw);
         if (!cand || !isFullFacultyName(cand)) return;
-        const hasFacAttr = /faculty|teacher/i.test(`${$(el).attr('id') || ''} ${$(el).attr('class') || ''}`);
+        const hasFacAttr = /faculty|teacher/i.test(`${$(fEl).attr('id') || ''} ${$(fEl).attr('class') || ''}`);
         if (explicitLabel || hasFacAttr || honorificOrLabelRe.test(cand)) {
           faculty = formatFacultyDisplayName(cand);
           return false;
         }
-      });
+      },
+    );
 
+    const shortKey = shortCode.trim().toUpperCase();
+    const courseKey = courseCode.trim().toUpperCase();
+    const sidebarFac = sidebarFaculties[courseKey] || sidebarFaculties[shortKey] || '';
+    if (sidebarFac && isBetterFacultyName(sidebarFac, faculty)) {
+      faculty = sidebarFac;
+    }
+
+    const cardSemester = sidebarSemByCode.get(courseKey) ?? sidebarSemByCode.get(shortKey);
     subjects.push({
       shortCode,
       courseCode,
@@ -1022,6 +1309,7 @@ export function parseAcademicHome(html: string): AcademicHubData {
       syllabusPct,
       detailUrl: safePortalHref(href, 'https://student.cgc.ac.in/AcademicDash/StudentUI/') || '#',
       ...(faculty ? { faculty } : {}),
+      ...(cardSemester ? { semester: cardSemester } : {}),
     });
   });
 
@@ -1034,6 +1322,7 @@ export function parseAcademicHome(html: string): AcademicHubData {
     syllabi: [],
     labManuals: [],
     teachingSchemes: [],
+    sidebarFaculties,
   };
 }
 
@@ -1134,19 +1423,198 @@ export function parseSubjectDetailsPage(
       /\b(?:obt(?:ained)?|scored?|marks?|awarded)\b/i.test(h),
   );
 
+  const assignMetaLineRe =
+    /^(?:assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|faculty\s*name|marks?|total|max(?:imum)?|days?\s*to\s*go|status|download|view|sr\.?\s*no|upload)\b/i;
+
+  const normalizeAssignmentTitle = (rawTitle: string): string => {
+    const t = clean(rawTitle);
+    const numMatch = t.match(/^assignment\s*#?\s*(\d+)$/i);
+    if (numMatch) return `Assignment ${numMatch[1]}`;
+    return t;
+  };
+
+  const formatAssignmentDescription = (rawDesc: string): string => {
+    const t = clean(rawDesc);
+    if (!t) return '';
+    const hasLetters = /[a-z]/i.test(t);
+    if (!hasLetters || t !== t.toUpperCase()) return t;
+    const spaced = t.replace(/(\d),(\d)/g, '$1, $2').replace(/,([^\s])/g, ', $1');
+    const minor = new Set([
+      'a',
+      'an',
+      'and',
+      'as',
+      'at',
+      'by',
+      'for',
+      'from',
+      'in',
+      'of',
+      'on',
+      'or',
+      'the',
+      'to',
+      'with',
+    ]);
+    const keepAcronyms = new Set([
+      'AI',
+      'ML',
+      'DL',
+      'DS',
+      'DBMS',
+      'SQL',
+      'OOP',
+      'OOPS',
+      'OS',
+      'CN',
+      'DSA',
+      'DAA',
+      'HTML',
+      'CSS',
+      'JS',
+      'API',
+      'UI',
+      'UX',
+      'IOT',
+      'ER',
+      'UML',
+      'PDF',
+      'PPT',
+      'II',
+      'III',
+      'IV',
+      'VI',
+      'VII',
+      'VIII',
+    ]);
+    return spaced
+      .split(/\s+/)
+      .map((token, i) => {
+        const bare = token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+        if (!bare || /^\d+$/.test(bare)) return token;
+        const upper = bare.toUpperCase();
+        if (keepAcronyms.has(upper)) return token.replace(bare, upper);
+        const lower = bare.toLowerCase();
+        if (i > 0 && minor.has(lower)) return token.replace(bare, lower);
+        return token.replace(bare, lower.charAt(0).toUpperCase() + lower.slice(1));
+      })
+      .join(' ');
+  };
+
+  const extractLines = (node: ReturnType<typeof $>): string[] => {
+    const htmlFrag = node.html() || '';
+    const withBreaks = htmlFrag
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, '\n');
+    const stripped = cheerio.load(withBreaks).text();
+    return stripped
+      .split(/\r?\n/)
+      .map((l) => clean(l))
+      .filter(Boolean);
+  };
+
   $('#assign tr, #assign .well, #assign .card').each((idx, el) => {
     const isRow = el.tagName?.toLowerCase() === 'tr';
     if (isRow && $(el).find('th').length) return;
     const tds = isRow ? $(el).find('td') : null;
-    const title = isRow
-      ? clean(tds!.eq(1).text() || tds!.eq(0).text())
-      : clean($(el).find('h4, h5, strong, .title').first().text());
+    const node = $(el);
+
+    let rawTitle = '';
+    let rawDescription = '';
+    if (isRow && tds) {
+      const titleCell = tds.eq(1).length ? tds.eq(1) : tds.eq(0);
+      const cellLines = extractLines(titleCell);
+      rawTitle = cellLines[0] || clean(titleCell.text());
+      for (let i = 1; i < cellLines.length; i++) {
+        const line = cellLines[i];
+        if (!line || assignMetaLineRe.test(line)) continue;
+        if (line.toLowerCase() === rawTitle.toLowerCase()) continue;
+        if (/^(?:submitted|pending|done|completed|evaluated|checked)$/i.test(line)) continue;
+        rawDescription = line;
+        break;
+      }
+      if (!rawDescription && tds.length > 2) {
+        const maybeDesc = clean(tds.eq(2).text());
+        if (
+          maybeDesc &&
+          maybeDesc.length <= 180 &&
+          !assignMetaLineRe.test(maybeDesc) &&
+          !/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(maybeDesc) &&
+          !/^(?:submitted|pending|done|completed|evaluated|checked|\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)$/i.test(
+            maybeDesc,
+          ) &&
+          maybeDesc.toLowerCase() !== rawTitle.toLowerCase()
+        ) {
+          rawDescription = maybeDesc;
+        }
+      }
+    } else {
+      const headingEl = node.find('h4, h5, strong, .title').first();
+      rawTitle = clean(headingEl.text());
+      const descCandidates = node
+        .find('p, h5, h6, small, .subtitle, .desc, .description, div')
+        .toArray();
+      for (const dEl of descCandidates) {
+        const wrapped = $(dEl);
+        if (wrapped.children('p, h4, h5, h6, div, table').length > 0) continue;
+        const lines = extractLines(wrapped);
+        for (const line of lines) {
+          if (!line || assignMetaLineRe.test(line)) continue;
+          if (line.toLowerCase() === rawTitle.toLowerCase()) continue;
+          if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(line)) continue;
+          if (/^(?:submitted|pending|done|completed|evaluated|checked)$/i.test(line)) continue;
+          if (/^\d+\s*(?:days?\s*(?:to\s*go|left|remaining))$/i.test(line)) continue;
+          rawDescription = line;
+          break;
+        }
+        if (rawDescription) break;
+      }
+      if (!rawDescription) {
+        const allLines = extractLines(node);
+        const titleIdx = allLines.findIndex(
+          (l) => l.toLowerCase() === rawTitle.toLowerCase(),
+        );
+        for (let i = Math.max(0, titleIdx + 1); i < allLines.length; i++) {
+          const line = allLines[i];
+          if (!line || assignMetaLineRe.test(line)) continue;
+          if (line.toLowerCase() === rawTitle.toLowerCase()) continue;
+          if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(line)) continue;
+          if (/^(?:submitted|pending|done|completed|evaluated|checked)$/i.test(line)) continue;
+          rawDescription = line;
+          break;
+        }
+      }
+    }
+
+    const title = normalizeAssignmentTitle(rawTitle);
     if (!title || /^sr\.?\s*no$/i.test(title)) return;
 
-    const rawText = clean($(el).text());
+    const formattedDesc = formatAssignmentDescription(rawDescription);
+    const description =
+      formattedDesc && formattedDesc.toLowerCase() !== title.toLowerCase()
+        ? formattedDesc
+        : undefined;
+
+    const rawText = clean(node.text());
     const dates = rawText.match(/\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b/g) || [];
     const submitted = /submitted|done|completed|evaluated|checked/i.test(rawText);
-    const link = $(el).find('a[href]').attr('href') || '';
+    const link = node.find('a[href]').attr('href') || '';
+
+    // Extract optional Faculty Name.: <name> from assignment card/row
+    let faculty: string | undefined;
+    const nodeLines = extractLines(node);
+    const facultySources = [...nodeLines, rawText];
+    for (const src of facultySources) {
+      const fm = src.match(
+        /\bfaculty\s*(?:name)?\.?\s*[:\-]\s*(.+?)(?=\s*(?:\b(?:marks?|total|max(?:imum)?|assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|days?\s*to\s*go|status|download|view)\b|$))/i,
+      );
+      if (!fm) continue;
+      const cleanedFac = sanitizeFacultyName(fm[1]);
+      if (cleanedFac) {
+        faculty = formatFacultyDisplayName(cleanedFac);
+        break;
+      }
+    }
 
     // Strip date substrings before scanning for marks so DD/MM/YYYY is never mistaken for fractions
     const stripDates = (s: string) =>
@@ -1207,9 +1675,9 @@ export function parseSubjectDetailsPage(
     if (!marks) {
       const badgeOrCellTexts = isRow
         ? tds!.map((__, td) => clean($(td).text())).get()
-        : $(el)
+        : node
             .find('.badge, .label, span, small')
-            .map((__, node) => clean($(node).text()))
+            .map((__, n) => clean($(n).text()))
             .get();
 
       for (const cellText of badgeOrCellTexts) {
@@ -1226,6 +1694,8 @@ export function parseSubjectDetailsPage(
       id: `${subjectShort}-asg-${idx}`,
       subjectShort,
       title,
+      ...(description ? { description } : {}),
+      ...(faculty ? { faculty } : {}),
       assignedDate: dates[0] || '',
       dueDate: dates[1] || dates[0] || '',
       status: submitted ? 'Submitted' : 'Pending',
@@ -1327,7 +1797,11 @@ export function parseNotices(html: string): NoticeItem[] {
     if (tds.length < 2) return;
     const title = clean(tds.eq(1).text() || tds.eq(0).text());
     if (!title) return;
-    const date = clean(tds.eq(0).text());
+    const rawDate = clean(tds.eq(0).text());
+    const isoNoticeDate = parseFlexibleDateToIso(rawDate, 'dmy');
+    const date = isoNoticeDate
+      ? isoNoticeDate.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1')
+      : rawDate;
     const link = $(tr).find('a').attr('href');
     items.push({
       id: `notice-${idx}`,

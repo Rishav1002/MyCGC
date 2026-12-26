@@ -1,11 +1,12 @@
 /**
  * Lightweight Upstash Redis REST client (zero extra dependencies, Edge & Node compatible).
- * Returns null / no-op gracefully when UPSTASH_REDIS_REST_URL / TOKEN are not configured.
+ * Returns null / no-op gracefully when neither UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN
+ * nor Vercel's KV_REST_API_URL / KV_REST_API_TOKEN are configured.
  */
 
 function getUpstashConfig(): { url: string; token: string } | null {
-  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const url = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL)?.trim();
+  const token = (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN)?.trim();
   if (!url || !token) return null;
   return { url: url.replace(/\/+$/, ''), token };
 }

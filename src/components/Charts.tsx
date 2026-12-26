@@ -193,7 +193,7 @@ export function SubjectBarChart({
         {(
           [
             { id: 'all', label: `All (${data.length})` },
-            { id: 'below', label: `Below ${goalPct}% (${data.filter((d) => d.pct < goalPct).length})` },
+            { id: 'below', label: `Below ${goalPct}%` },
             { id: 'theory', label: 'Theory' },
             { id: 'lab', label: 'Lab' },
           ] as { id: BarFilter; label: string }[]

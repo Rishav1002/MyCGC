@@ -437,7 +437,11 @@ function CommandPaletteContent({
           />
           <input
             ref={inputRef}
-            type="text"
+            type="search"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -445,7 +449,7 @@ function CommandPaletteContent({
             }}
             placeholder="Jump to pages, subjects, exams, notices, or actions…"
             aria-label="Search commands"
-            className="flex-1 min-w-0 bg-transparent text-sm text-[var(--text-ink)] placeholder:text-[var(--text-mute)] focus:outline-none"
+            className="flex-1 min-w-0 bg-transparent text-[16px] lg:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-mute)] focus:outline-none"
           />
           {query && (
             <button

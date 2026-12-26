@@ -3,7 +3,6 @@
 import Image from 'next/image';
 import {
   Bell,
-  Check,
   Monitor,
   Moon,
   Search,
@@ -55,7 +54,7 @@ export function DesktopTopBar({
   onToggleTheme,
 }: DesktopTopBarProps) {
   return (
-    <header className="hidden md:flex sticky top-0 z-30 h-14 items-center justify-between gap-4 px-4 md:px-6 glass-topbar">
+    <header className="hidden lg:flex sticky top-0 z-30 h-14 items-center justify-between gap-4 px-4 lg:px-6 glass-topbar">
       {/* Left: Student Profile Identity */}
       <button
         type="button"
@@ -101,15 +100,14 @@ export function DesktopTopBar({
         </div>
       </button>
 
-      {/* Right: Quick Jump, Notifications, Dual Sync, Theme */}
+      {/* Right: Quick Jump, Notifications, Sync, Theme */}
       <div className="flex items-center gap-2 shrink-0">
-        {syncToast && !isSyncing && (
+        {syncToast && syncToast !== 'Synced' && !isSyncing && (
           <span
             role="status"
             aria-live="polite"
             className="inline-flex items-center gap-1 rounded-full bg-[var(--status-safe-bg)] text-[var(--status-safe)] px-2.5 py-1 text-[11px] font-bold shrink-0"
           >
-            <Check className="h-3 w-3" aria-hidden="true" />
             {syncToast}
           </span>
         )}
@@ -153,6 +151,7 @@ export function DesktopTopBar({
           isSyncing={isSyncing}
           syncStage={syncStage}
           batchProgress={batchProgress}
+          syncToast={syncToast}
           onQuickSync={onQuickSync}
           onFullSync={onFullSync}
         />

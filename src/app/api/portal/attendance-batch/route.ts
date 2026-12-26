@@ -8,7 +8,7 @@ import {
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
-  clearSessionCookie,
+  expiredSessionResponse,
   NO_STORE_HEADERS,
   readSessionFromRequest,
 } from '@/lib/erp/session';
@@ -40,15 +40,6 @@ function buildAttendanceForm(
   return form;
 }
 
-async function expiredResponse(req: Request): Promise<NextResponse> {
-  const res = NextResponse.json(
-    { error: 'Session expired. Sign in again' },
-    { status: 401, headers: NO_STORE_HEADERS },
-  );
-  await clearSessionCookie(res, req);
-  return res;
-}
-
 export async function POST(req: Request) {
   const startedAt = Date.now();
   try {
@@ -60,7 +51,7 @@ export async function POST(req: Request) {
         errorCode: 'AUTH_REDIRECT',
         durationMs: Date.now() - startedAt,
       });
-      return expiredResponse(req);
+      return expiredSessionResponse(req);
     }
 
     const body = (await req.json().catch(() => null)) as {
@@ -153,7 +144,7 @@ export async function POST(req: Request) {
     );
 
     if (sawAuthRedirect && Object.keys(logs).length === 0) {
-      return expiredResponse(req);
+      return expiredSessionResponse(req);
     }
 
     // Chained ViewState sequential recovery for any concurrent collision/transient hiccup
@@ -174,7 +165,7 @@ export async function POST(req: Request) {
 
       if (res && isErpAuthRedirect(res)) {
         if (Object.keys(logs).length === 0) {
-          return expiredResponse(req);
+          return expiredSessionResponse(req);
         }
         failedDates.push(...retrySequential.slice(idx));
         break;
@@ -229,7 +220,7 @@ export async function POST(req: Request) {
       durationMs: Date.now() - startedAt,
     });
     if (err instanceof ErpError && err.status === 401) {
-      return expiredResponse(req);
+      return expiredSessionResponse(req);
     }
     if (err instanceof ErpError) {
       return NextResponse.json(

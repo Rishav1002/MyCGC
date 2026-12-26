@@ -1,91 +1,82 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { applySecurityHeaders } from '@/lib/security-headers';
 
 const SESSION_COOKIE_NAME = 'my_cgc_session';
 
-function buildCsp(): string {
-  const isDev = process.env.NODE_ENV !== 'production';
-  return [
-    "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
-    "img-src 'self' data: blob: https://handlers.cgc.ac.in",
-    "style-src 'self' 'unsafe-inline'",
-    "font-src 'self' data:",
-    "connect-src 'self'",
-    "object-src 'none'",
-    "frame-ancestors 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-  ].join('; ');
-}
-
-function applySecurityHeaders(res: NextResponse): NextResponse {
-  res.headers.set('Content-Security-Policy', buildCsp());
-  res.headers.set('X-Content-Type-Options', 'nosniff');
-  res.headers.set('X-Frame-Options', 'DENY');
-  res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-  res.headers.set('X-DNS-Prefetch-Control', 'off');
-  res.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  if (process.env.NODE_ENV === 'production') {
-    res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  }
-  return res;
-}
-
-function getExpectedHosts(req: NextRequest): Set<string> {
+function getExpectedOriginInfo(req: NextRequest): {
+  hosts: Set<string>;
+  origins: Set<string>;
+} {
   const hosts = new Set<string>();
-  const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
-  const hostHeader = req.headers.get('host')?.trim().toLowerCase();
-  if (forwardedHost) hosts.add(forwardedHost);
-  if (hostHeader) hosts.add(hostHeader);
+  const origins = new Set<string>();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  const addHost = (rawHost: string | undefined) => {
+    const h = rawHost?.trim().toLowerCase();
+    if (!h) return;
+    hosts.add(h);
+    origins.add(`https://${h}`);
+    if (!isProd) {
+      origins.add(`http://${h}`);
+    }
+  };
+
+  addHost(req.headers.get('x-forwarded-host')?.split(',')[0]);
+  addHost(req.headers.get('host') ?? undefined);
+
   try {
-    hosts.add(new URL(req.url).host.toLowerCase());
+    const reqUrl = new URL(req.url);
+    hosts.add(reqUrl.host.toLowerCase());
+    if (!isProd || reqUrl.protocol === 'https:') {
+      origins.add(reqUrl.origin.toLowerCase());
+    }
   } catch {
     // Ignore invalid request URL
   }
+
   const allowedOriginEnv = process.env.ALLOWED_ORIGIN?.trim();
   if (allowedOriginEnv) {
     try {
-      hosts.add(new URL(allowedOriginEnv).host.toLowerCase());
+      const envUrl = new URL(allowedOriginEnv);
+      hosts.add(envUrl.host.toLowerCase());
+      origins.add(envUrl.origin.toLowerCase());
     } catch {
       // Ignore malformed env override
     }
   }
-  return hosts;
+
+  return { hosts, origins };
 }
 
 function isSameOriginRequest(req: NextRequest): boolean {
-  const expectedHosts = getExpectedHosts(req);
-  if (expectedHosts.size === 0) return false;
+  const { hosts, origins } = getExpectedOriginInfo(req);
+  if (hosts.size === 0 || origins.size === 0) return false;
+  const isProd = process.env.NODE_ENV === 'production';
 
-  const origin = req.headers.get('origin')?.trim();
-  if (origin) {
+  const matches = (rawUrl: string): boolean => {
     try {
-      return expectedHosts.has(new URL(origin).host.toLowerCase());
+      const parsed = new URL(rawUrl);
+      if (isProd) {
+        return origins.has(parsed.origin.toLowerCase());
+      }
+      return hosts.has(parsed.host.toLowerCase());
     } catch {
       return false;
     }
+  };
+
+  const origin = req.headers.get('origin')?.trim();
+  if (origin) {
+    return matches(origin);
   }
 
   const referer = req.headers.get('referer')?.trim();
   if (referer) {
-    try {
-      return expectedHosts.has(new URL(referer).host.toLowerCase());
-    } catch {
-      return false;
-    }
+    return matches(referer);
   }
 
   return false;
-}
-
-function getClientIp(req: NextRequest): string {
-  const xff = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  if (xff) return xff;
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp;
-  return 'local';
 }
 
 export async function middleware(req: NextRequest) {

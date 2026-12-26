@@ -1,21 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import dynamic from 'next/dynamic';
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  LogOut,
-  PlayCircle,
-  RefreshCw,
-  Zap,
-} from 'lucide-react';
+import { ChevronRight, Clock, Layers, Zap } from 'lucide-react';
 import { formatDateDdMmYyyy } from '@/lib/format';
 import { NAV_PAGE_META } from '@/lib/nav-config';
-import { useSyncProgress } from '@/hooks/useSyncProgress';
 import { DashboardSkeleton } from '@/components/Skeletons';
-import { SyncModeMenu } from '@/components/SyncSplitButton';
+import { SyncSplitButton } from '@/components/SyncSplitButton';
 import type { NavPage, PortalSnapshot, UserSettings } from '@/types/portal';
 
 const FeesPanel = dynamic(
@@ -58,6 +49,7 @@ export interface HubViewProps {
   isSyncing: boolean;
   syncStage?: string | null;
   batchProgress?: { done: number; total: number } | null;
+  lastSyncMode?: 'quick' | 'full' | null;
   syncToast: string | null;
   onSyncNow: () => void;
   onFullSync?: () => void;
@@ -66,6 +58,8 @@ export interface HubViewProps {
   onVerifyPortal: () => void;
   onOpenTour?: () => void;
   onOpenPrivacy?: () => void;
+  onArchiveSemester?: (label?: string) => void;
+  onDeleteArchive?: (semKey: string) => void;
   animateKey?: number | string;
 }
 
@@ -80,7 +74,7 @@ const HUB_MODULES = [
 
 /**
  * More Hub & Secondary Modules:
- * - "more": Sync with ERP card + balanced 2-2-2 modules grid + Log out card
+ * - "more": Sync with ERP card + balanced 2-2-2 modules grid
  * - Sub-panels lazy-loaded via next/dynamic for smaller initial bundle
  */
 export function HubView({
@@ -94,6 +88,7 @@ export function HubView({
   isSyncing,
   syncStage,
   batchProgress,
+  lastSyncMode,
   syncToast,
   onSyncNow,
   onFullSync,
@@ -102,178 +97,76 @@ export function HubView({
   onVerifyPortal,
   onOpenTour,
   onOpenPrivacy,
+  onArchiveSemester,
+  onDeleteArchive,
   animateKey,
 }: HubViewProps) {
-  const [syncMenuOpen, setSyncMenuOpen] = useState(false);
-  const syncCardWrapRef = useRef<HTMLDivElement | null>(null);
-  const { hasBatch, syncProgress } = useSyncProgress(isSyncing, batchProgress, {
-    basePct: 16,
-  });
-
-  useEffect(() => {
-    if (!syncMenuOpen) return;
-
-    const onPointerDown = (e: MouseEvent | TouchEvent) => {
-      const target = e.target as Node | null;
-      if (target && syncCardWrapRef.current?.contains(target)) return;
-      setSyncMenuOpen(false);
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setSyncMenuOpen(false);
-      }
-    };
-
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('touchstart', onPointerDown, { passive: true });
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('touchstart', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [syncMenuOpen]);
-
-  const effectiveSyncMenuOpen = syncMenuOpen && !isSyncing;
-
   const syncedDateTime = useMemo(() => {
     const d = new Date(snapshot.syncedAt);
     if (Number.isNaN(d.getTime())) return 'Recently';
-    return `${formatDateDdMmYyyy(snapshot.syncedAt)} · ${d.toLocaleTimeString('en-GB', {
+    const fullDate = formatDateDdMmYyyy(snapshot.syncedAt);
+    const shortDate = fullDate.replace(/^(\d{2}\/\d{2})\/\d{2}(\d{2})$/, '$1/$2');
+    return `${shortDate} · ${d.toLocaleTimeString('en-GB', {
       hour: '2-digit',
       minute: '2-digit',
     })}`;
   }, [snapshot.syncedAt]);
 
+  const lastSyncMeta =
+    lastSyncMode === 'quick'
+      ? { color: '#F08A38', label: 'Last: Quick Sync', Icon: Zap }
+      : lastSyncMode === 'full'
+        ? { color: '#4ADE80', label: 'Last: Full Sync', Icon: Layers }
+        : { color: '#9AA3B8', label: 'Last synced', Icon: null };
+
   return (
     <div className="space-y-5">
       {section === 'more' && (
         <div className="space-y-5">
-          <div ref={syncCardWrapRef} className="relative">
-            <section className="glass-dark-card relative overflow-hidden p-4">
-              {isSyncing && (
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-x-0 bottom-0 z-0 pointer-events-none transition-[height] duration-300 ease-out motion-reduce:transition-none"
-                  style={{
-                    height: `${syncProgress}%`,
-                    background: 'rgba(240, 138, 56, 0.88)',
-                  }}
-                >
-                  <svg
-                    viewBox="0 0 240 16"
-                    preserveAspectRatio="none"
-                    className="wave-svg-a absolute -top-3 left-0 w-[200%] h-3.5"
-                  >
-                    <path
-                      d="M0,8 C30,1 60,15 90,8 C120,1 150,15 180,8 C210,1 225,12 240,8 L240,16 L0,16 Z"
-                      fill="rgba(240, 138, 56, 0.88)"
-                    />
-                  </svg>
-                  <svg
-                    viewBox="0 0 240 16"
-                    preserveAspectRatio="none"
-                    className="wave-svg-b absolute -top-2.5 left-0 w-[200%] h-3 opacity-60"
-                  >
-                    <path
-                      d="M0,8 C30,15 60,1 90,8 C120,15 150,1 180,8 C210,15 225,4 240,8 L240,16 L0,16 Z"
-                      fill="rgba(255, 255, 255, 0.35)"
-                    />
-                  </svg>
-                </div>
-              )}
-
-              <div className="relative z-10 flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-xs font-extrabold text-white tnum">
-                      {isSyncing ? 'Syncing…' : 'Sync with ERP'}
-                    </h2>
-                    {snapshot.identity.studentId && (
-                      <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold tnum bg-white/10 border border-white/15 text-white/90 shrink-0">
-                        ID: {snapshot.identity.studentId}
-                      </span>
-                    )}
-                    {syncToast && !isSyncing && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#22C55E]/20 text-[#4ADE80] px-2 py-0.5 text-[10.5px] font-bold shrink-0">
-                        <Check className="h-3 w-3" />
-                        {syncToast}
-                      </span>
-                    )}
-                  </div>
-                  <p
-                    className={`text-[11px] tnum mt-1 truncate ${
-                      isSyncing ? 'text-white/85 font-medium' : 'text-[#9AA3B8]'
-                    }`}
-                  >
-                    {isSyncing
-                      ? hasBatch
-                        ? `${batchProgress!.done}/${batchProgress!.total}d`
-                        : 'Updating portal…'
-                      : `Last synced ${syncedDateTime}`}
-                  </p>
-                </div>
-
-                <div className="shrink-0">
-                  {isSyncing ? (
-                    <button
-                      type="button"
-                      disabled
-                      aria-label={syncStage || `Syncing ${syncProgress}%`}
-                      className="h-9 px-3.5 rounded-full inline-flex items-center gap-1.5 bg-[#10141E]/60 border border-white/20 text-white text-xs font-bold tnum"
-                    >
-                      <RefreshCw
-                        className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"
-                        aria-hidden="true"
-                      />
-                      <span>{syncProgress}%</span>
-                    </button>
-                  ) : (
-                    <div className="rounded-full inline-flex items-stretch overflow-hidden bg-[var(--brand-spine)] text-[#101218] shadow-sm">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSyncMenuOpen(false);
-                          onSyncNow();
-                        }}
-                        aria-label="Quick Sync"
-                        className="h-9 pl-3.5 pr-2.5 inline-flex items-center gap-1.5 text-xs font-bold hover:opacity-90 transition-opacity motion-reduce:transition-none cursor-pointer"
-                      >
-                        <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>Sync</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSyncMenuOpen((prev) => !prev)}
-                        aria-label="Sync options"
-                        aria-expanded={effectiveSyncMenuOpen}
-                        aria-haspopup="menu"
-                        className="h-9 px-2 border-l border-black/15 inline-flex items-center justify-center hover:opacity-90 transition-opacity motion-reduce:transition-none cursor-pointer"
-                      >
-                        <ChevronDown
-                          className={`h-3.5 w-3.5 transition-transform duration-150 motion-reduce:transition-none ${
-                            effectiveSyncMenuOpen ? 'rotate-180' : ''
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </div>
+          <section className="glass-dark-card p-4 sm:p-5 space-y-3.5 overflow-visible">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-display text-[15px] font-extrabold text-white tracking-tight leading-tight">
+                    Sync with ERP
+                  </h2>
+                  {snapshot.identity.studentId && (
+                    <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold tnum bg-white/10 border border-white/15 text-white/90 shrink-0">
+                      ID: {snapshot.identity.studentId}
+                    </span>
                   )}
                 </div>
               </div>
-            </section>
 
-            {effectiveSyncMenuOpen && (
-              <SyncModeMenu
-                onQuickSync={onSyncNow}
-                onFullSync={onFullSync ?? onSyncNow}
-                onClose={() => setSyncMenuOpen(false)}
-                className="right-0 top-[calc(100%+8px)]"
-              />
-            )}
-          </div>
+              <div className="shrink-0">
+                <SyncSplitButton
+                  isSyncing={isSyncing}
+                  syncStage={syncStage}
+                  batchProgress={batchProgress}
+                  syncToast={syncToast}
+                  onQuickSync={onSyncNow}
+                  onFullSync={onFullSync ?? onSyncNow}
+                  variant="dark-card"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-2 text-[11.5px]">
+              <span
+                className="inline-flex items-center gap-1.5 font-semibold min-w-0 truncate"
+                style={{ color: lastSyncMeta.color }}
+              >
+                {lastSyncMeta.Icon && (
+                  <lastSyncMeta.Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">{lastSyncMeta.label}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-[#9AA3B8] tnum font-medium shrink-0">
+                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>{syncedDateTime}</span>
+              </span>
+            </div>
+          </section>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {HUB_MODULES.map(({ id, title, icon: Icon }) => (
@@ -299,47 +192,6 @@ export function HubView({
               </button>
             ))}
           </div>
-
-          {onOpenTour && (
-            <section className="spine-card p-4 sm:p-5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="h-10 w-10 rounded-[14px] shrink-0 flex items-center justify-center"
-                  style={{ backgroundColor: 'var(--brand-soft)', color: 'var(--brand-spine)' }}
-                >
-                  <PlayCircle className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-[var(--text-ink)]">Feature Tour</div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenTour}
-                className="shrink-0 min-h-[36px] rounded-full bg-[var(--brand-spine)] px-4 py-1.5 text-xs font-bold text-[#101218] hover:opacity-90 transition-opacity"
-              >
-                Start Tour
-              </button>
-            </section>
-          )}
-
-          <section className="spine-card p-4 sm:p-5 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-sm font-bold text-[var(--text-ink)]">Account Session</div>
-              <div className="text-xs text-[var(--text-mute)] tnum truncate">
-                {snapshot.identity.name} · ID: {snapshot.identity.studentId}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="shrink-0 min-h-[36px] rounded-full border border-[var(--border-rule)] px-3.5 py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
-              style={{ color: 'var(--status-risk)', backgroundColor: 'var(--status-risk-bg)' }}
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Log out
-            </button>
-          </section>
         </div>
       )}
 
@@ -349,6 +201,7 @@ export function HubView({
       {section === 'profile' && <ProfilePanel snapshot={snapshot} />}
       {section === 'settings' && (
         <SettingsPanel
+          snapshot={snapshot}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
           onOpenLogin={onOpenLogin}
@@ -356,6 +209,9 @@ export function HubView({
           verifyingPortal={verifyingPortal}
           verifyMessage={verifyMessage}
           onVerifyPortal={onVerifyPortal}
+          onArchiveSemester={onArchiveSemester}
+          onDeleteArchive={onDeleteArchive}
+          onOpenTour={onOpenTour}
           onOpenPrivacy={onOpenPrivacy}
         />
       )}

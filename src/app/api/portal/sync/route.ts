@@ -11,16 +11,18 @@ import {
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
-  clearSessionCookie,
+  expiredSessionResponse,
   NO_STORE_HEADERS,
   readSessionFromRequest,
   resolveExplicitLoginCredentials,
   type PortalSessionData,
 } from '@/lib/erp/session';
 import { classifyErpError, logErpEvent } from '@/lib/erp/telemetry';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import {
   extractFacultyMapFromHtml,
+  extractFinalResultPostbackTargets,
+  extractResultSemesterTabs,
   isValidAttendancePageHtml,
   parseAcademicHome,
   parseAttendancePage,
@@ -43,12 +45,19 @@ import {
   parseWeeklyTimeTable,
 } from '@/lib/erp/parsers';
 import {
+  mergeExamResultGroups,
+  mergeFinalResults,
+} from '@/lib/semester-archive';
+import {
   formatDateMomentLl,
   formatFacultyDisplayName,
   getIstNowParts,
+  getSemesterNumber,
   getWeekWeekdayIsos,
+  isBetterFacultyName,
   isFullFacultyName,
   normalizeLectureKind,
+  normalizeSemesterLabel,
   sanitizeFacultyName,
 } from '@/lib/attendance-math';
 import type {
@@ -66,6 +75,7 @@ import type {
 export const maxDuration = 60;
 
 const BASE = 'https://student.cgc.ac.in';
+const RESULT_CRAWL_DEADLINE_MS = 38_000;
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -95,13 +105,15 @@ function okJsonRes<T extends { status: number; url: string; text: string }>(res:
   return !res.text.trim().startsWith('<') ? res : null;
 }
 
-async function expiredSessionResponse(req: Request): Promise<NextResponse> {
-  const res = NextResponse.json(
-    { error: 'Session expired. Sign in again' },
-    { status: 401, headers: NO_STORE_HEADERS },
-  );
-  await clearSessionCookie(res, req);
-  return res;
+function toSemesterSet(raw: unknown): Set<string> {
+  const out = new Set<string>();
+  if (!Array.isArray(raw)) return out;
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const norm = normalizeSemesterLabel(item);
+    if (norm) out.add(norm.toLowerCase());
+  }
+  return out;
 }
 
 export async function POST(req: Request) {
@@ -113,7 +125,11 @@ export async function POST(req: Request) {
       password?: unknown;
       remember?: unknown;
       mode?: unknown;
+      knownResultSemesters?: unknown;
+      knownFinalSemesters?: unknown;
     } | null;
+    const knownResultSemesters = toSemesterSet(body?.knownResultSemesters);
+    const knownFinalSemesters = toSemesterSet(body?.knownFinalSemesters);
 
     const explicitCreds = resolveExplicitLoginCredentials(body);
     let existingSession: PortalSessionData | null = null;
@@ -130,10 +146,7 @@ export async function POST(req: Request) {
     syncModeForLog = syncMode;
 
     if (explicitCreds) {
-      const ip =
-        req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-        req.headers.get('x-real-ip')?.trim() ||
-        'local';
+      const ip = getClientIp(req);
       const loginRl = await checkRateLimit({
         key: `login-cred:${ip}:${explicitCreds.username.toLowerCase()}`,
         limit: 10,
@@ -401,9 +414,13 @@ export async function POST(req: Request) {
       }
     }
     const photoPromise = safeAvatarUrl
-      ? fetchWithJar(jar, safeAvatarUrl, {
-          headers: { Referer: `${BASE}/Dashboard.aspx` },
-        })
+      ? fetchWithJar(
+          jar,
+          safeAvatarUrl,
+          { headers: { Referer: `${BASE}/Dashboard.aspx` } },
+          8,
+          2 * 1024 * 1024,
+        )
           .then(async (imgRes) => {
             const mime = imgRes.contentType.split(';')[0].trim().toLowerCase();
             if (imgRes.status !== 200 || !mime.startsWith('image/') || mime.includes('svg')) {
@@ -562,11 +579,78 @@ export async function POST(req: Request) {
         };
     const pendingFees = validFeesPendingRes ? parseFeesPending(validFeesPendingRes.text) : [];
     const paidFees = validFeesPaidRes ? parseFeesPaid(validFeesPaidRes.text) : [];
-    const results = validResultsRes ? parseResults(validResultsRes.text) : [];
+    let results = validResultsRes ? parseResults(validResultsRes.text) : [];
+    const discoveredResultSemesters = new Map<string, string>();
+    const addResultSemester = (raw?: string) => {
+      const norm = normalizeSemesterLabel(raw);
+      if (!norm) return;
+      const key = norm.toLowerCase();
+      if (!discoveredResultSemesters.has(key)) {
+        discoveredResultSemesters.set(key, norm);
+      }
+    };
+    for (const r of results) addResultSemester(r.semester);
+
+    // Pull inactive semester tabs (e.g. Sem 1 MST marks after advancing to Sem 2)
+    if (validResultsRes) {
+      const allResTabs = extractResultSemesterTabs(validResultsRes.text);
+      for (const t of allResTabs) addResultSemester(t.semester);
+      if (syncMode === 'full') {
+        const semTabs = allResTabs
+          .filter((t) => {
+            if (t.isActive) return false;
+            const norm = normalizeSemesterLabel(t.semester).toLowerCase();
+            return !norm || !knownResultSemesters.has(norm);
+          })
+          .slice(0, 12);
+        let resInputs = extractHiddenInputs(validResultsRes.text);
+        if (semTabs.length > 0 && resInputs['__VIEWSTATE']) {
+          for (const tab of semTabs) {
+            if (Date.now() - startedAt > RESULT_CRAWL_DEADLINE_MS) break;
+            const form = new URLSearchParams();
+            form.set('__EVENTTARGET', tab.eventTarget);
+            form.set('__EVENTARGUMENT', tab.eventArg);
+            form.set('__LASTFOCUS', '');
+            form.set('__VIEWSTATE', resInputs['__VIEWSTATE'] || '');
+            form.set('__VIEWSTATEGENERATOR', resInputs['__VIEWSTATEGENERATOR'] || '');
+            form.set('__EVENTVALIDATION', resInputs['__EVENTVALIDATION'] || '');
+            if (resInputs['Scriptmanager1'] !== undefined) {
+              form.set('Scriptmanager1', resInputs['Scriptmanager1']);
+            }
+            const tabRes = await fetchWithJar(jar, `${BASE}/StudentResult.aspx`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                Referer: `${BASE}/StudentResult.aspx`,
+              },
+              body: form.toString(),
+            }).catch(() => null);
+            if (!tabRes || isErpAuthRedirect(tabRes)) break;
+            const nextInputs = extractHiddenInputs(tabRes.text);
+            if (nextInputs['__VIEWSTATE']) resInputs = nextInputs;
+            const tabGroups = parseResults(tabRes.text).map((g) => ({
+              ...g,
+              semester: g.semester || tab.semester,
+            }));
+            for (const g of tabGroups) addResultSemester(g.semester);
+            results = mergeExamResultGroups(results, tabGroups);
+          }
+        }
+      }
+    }
     const examsRaw = validExamRes ? parseExamDatesheet(validExamRes.text) : [];
-    const academic = validAcademicRes
+    const parsedAcademicHome = validAcademicRes
       ? parseAcademicHome(validAcademicRes.text)
-      : { totalAssignments: 0, submittedAssignments: 0, subjects: [], recentContent: [], assignments: [], syllabi: [] };
+      : {
+          totalAssignments: 0,
+          submittedAssignments: 0,
+          subjects: [],
+          recentContent: [],
+          assignments: [],
+          syllabi: [],
+          sidebarFaculties: {} as Record<string, string>,
+        };
+    const { sidebarFaculties, ...academic } = parsedAcademicHome;
     const econtentNotes = validEcontentRes ? parseEcontentPage(validEcontentRes.text) : [];
 
     // Bounded-concurrency (5 workers) subject detail fetches with 6.5s per-subject soft limit
@@ -596,10 +680,13 @@ export async function POST(req: Request) {
     const allSyllabi: SyllabusItem[] = [];
     const allLabManuals: LabManualItem[] = [];
     const allTeachingSchemes: TeachingSchemeItem[] = [];
-    subjectDetailResults.forEach((det) => {
+    subjectDetailResults.forEach((det, idx) => {
       if (!det) return;
+      const sem = detailTargets[idx]?.semester;
       allNotes.push(...det.notes);
-      allAssignments.push(...det.assignments);
+      allAssignments.push(
+        ...det.assignments.map((a) => (sem ? { ...a, semester: sem } : a)),
+      );
       allSyllabi.push(...det.syllabi);
       allLabManuals.push(...det.labManuals);
       allTeachingSchemes.push(...det.teachingSchemes);
@@ -673,11 +760,27 @@ export async function POST(req: Request) {
       if (!key) return;
       const prevRank = facultyPriority.get(key) ?? 99;
       const prev = facultyBySubject[key];
-      if (!prev || priority < prevRank || (priority === prevRank && formatted.length > prev.length)) {
+      if (!prev || priority < prevRank || (priority === prevRank && isBetterFacultyName(formatted, prev))) {
         facultyBySubject[key] = formatted;
         facultyPriority.set(key, priority);
       }
     };
+
+    // Priority 0: StudentHome.aspx sidebar Faculties avatars (full names across all subjects,
+    // even those not scheduled in the Daily Timetable) — parsed once inside parseAcademicHome()
+    for (const [k, fac] of Object.entries(sidebarFaculties)) {
+      recordFullFaculty(k, fac, 0);
+    }
+    for (const sub of academic.subjects) {
+      const sKey = sub.shortCode.trim().toUpperCase();
+      const cKey = sub.courseCode.trim().toUpperCase();
+      const matched = sidebarFaculties[cKey] || sidebarFaculties[sKey];
+      if (matched) {
+        recordFullFaculty(sKey, matched, 0);
+        recordFullFaculty(cKey, matched, 0);
+        recordFullFaculty(sub.fullName, matched, 0);
+      }
+    }
 
     // Priority 1: StudentMasterTimeTable.aspx (a[id$="_LinkButton3"] title across Mon..Sun)
     for (const w of weeklyRoutine) {
@@ -701,6 +804,16 @@ export async function POST(req: Request) {
         if (!roomBySubKind.has(`${code}|${kind}`)) roomBySubKind.set(`${code}|${kind}`, d.room);
         if (!roomBySub.has(code)) roomBySub.set(code, d.room);
       }
+    }
+
+    // Priority 3: Parsed assignment cards (Faculty Name.: <name> on StudentSubjectDetails.aspx)
+    for (const asg of allAssignments) {
+      if (!asg.faculty) continue;
+      const code = asg.subjectShort.trim().toUpperCase();
+      if (!code) continue;
+      recordFullFaculty(code, asg.faculty, 3);
+      recordFullFaculty(courseCodeByShort.get(code), asg.faculty, 3);
+      recordFullFaculty(nameByShort.get(code), asg.faculty, 3);
     }
 
     const pickFacultyForCode = (code: string, current: string, fullSubjectName?: string): string => {
@@ -801,6 +914,12 @@ export async function POST(req: Request) {
       };
     });
 
+    academic.subjects = academic.subjects.map((sub) => {
+      const sKey = sub.shortCode.trim().toUpperCase();
+      const fullFac = pickFacultyForCode(sKey, sub.faculty || '', sub.fullName);
+      return fullFac ? { ...sub, faculty: fullFac } : sub;
+    });
+
     const dateLogs: Record<string, LectureLogEntry[]> = {};
     dateLogs[attParsed.todayIso] = attParsed.todayLectures;
     if (attParsed.yestIso) {
@@ -809,7 +928,58 @@ export async function POST(req: Request) {
 
     const cgpaParsed = validSpiRes ? parseSpiCpi(validSpiRes.text) : 'N/A';
     const spiCpiHistory = validSpiRes ? parseSpiCpiHistory(validSpiRes.text) : [];
-    const finalResults = validFinalResultRes ? parseFinalResultPage(validFinalResultRes.text) : [];
+    let finalResults = validFinalResultRes ? parseFinalResultPage(validFinalResultRes.text) : [];
+    for (const f of finalResults) addResultSemester(f.semester);
+    // Pull previous semester provisional final results when FinalResult.aspx exposes tabs or dropdown
+    if (validFinalResultRes) {
+      const allFrTargets = extractFinalResultPostbackTargets(validFinalResultRes.text);
+      for (const tgt of allFrTargets) addResultSemester(tgt.semester);
+      if (syncMode === 'full') {
+        const frTargets = allFrTargets
+          .filter((t) => {
+            if (t.isActive) return false;
+            const norm = normalizeSemesterLabel(t.semester).toLowerCase();
+            return !norm || !knownFinalSemesters.has(norm);
+          })
+          .slice(0, 12);
+        let frInputs = extractHiddenInputs(validFinalResultRes.text);
+        if (frTargets.length > 0 && frInputs['__VIEWSTATE']) {
+          for (const tgt of frTargets) {
+            if (Date.now() - startedAt > RESULT_CRAWL_DEADLINE_MS) break;
+            const form = new URLSearchParams();
+            form.set('__EVENTTARGET', tgt.target);
+            form.set('__EVENTARGUMENT', tgt.kind === 'postback' ? tgt.value : '');
+            form.set('__LASTFOCUS', '');
+            form.set('__VIEWSTATE', frInputs['__VIEWSTATE'] || '');
+            form.set('__VIEWSTATEGENERATOR', frInputs['__VIEWSTATEGENERATOR'] || '');
+            form.set('__EVENTVALIDATION', frInputs['__EVENTVALIDATION'] || '');
+            if (tgt.kind === 'select') {
+              form.set(tgt.target, tgt.value);
+            }
+            const frRes = await fetchWithJar(jar, `${BASE}/FinalResult.aspx`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                Referer: `${BASE}/FinalResult.aspx`,
+              },
+              body: form.toString(),
+            }).catch(() => null);
+            if (!frRes || isErpAuthRedirect(frRes)) break;
+            const nextInputs = extractHiddenInputs(frRes.text);
+            if (nextInputs['__VIEWSTATE']) frInputs = nextInputs;
+            const parsedFr = parseFinalResultPage(frRes.text).map((item) => ({
+              ...item,
+              semester: item.semester && item.semester !== 'Latest Semester' ? item.semester : tgt.semester,
+            }));
+            for (const f of parsedFr) addResultSemester(f.semester);
+            finalResults = mergeFinalResults(finalResults, parsedFr);
+          }
+        }
+      }
+    }
+    const resultSemesters = Array.from(discoveredResultSemesters.values()).sort(
+      (a, b) => getSemesterNumber(a) - getSemesterNumber(b),
+    );
     const moduleStatus: SyncModuleStatus = {
       chartData: Boolean(validChartRes),
       weeklyRoutine: syncMode === 'full' && (Boolean(validWeekTtRes) || enrichedWeekly.length > 0),
@@ -864,6 +1034,7 @@ export async function POST(req: Request) {
       facultyBySubject,
       spiCpiHistory,
       finalResults,
+      ...(resultSemesters.length > 0 ? { resultSemesters } : {}),
     };
 
     const res = NextResponse.json(

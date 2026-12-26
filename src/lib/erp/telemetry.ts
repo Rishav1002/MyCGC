@@ -9,6 +9,7 @@ export type ErpErrorCode =
   | 'RATE_LIMITED'
   | 'BAD_REQUEST'
   | 'SIZE_EXCEEDED'
+  | 'REDIS_FALLBACK'
   | 'UNKNOWN';
 
 export type CoreErpModule = 'dashboard' | 'attendance' | 'timetable';

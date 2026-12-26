@@ -7,9 +7,12 @@ import {
   loadCachedDateLogs,
   loadCachedFacultyMap,
   loadCachedSnapshot,
+  loadPersistentSemesterArchives,
+  loadSemesterArchives,
   loadSettings,
   mergeFacultyMaps,
 } from '@/lib/storage';
+import { mergeSemesterArchives } from '@/lib/semester-archive';
 import type { NavPage, PortalSnapshot, UserSettings } from '@/types/portal';
 
 interface SyncTriggerOptions {
@@ -107,19 +110,41 @@ export function usePortalHydration({
         }
       }
 
-      // Hydrate large IndexedDB dateLogs and trigger background refresh after first paint
-      const cachedLogs = await loadCachedDateLogs();
+      // Hydrate large IndexedDB dateLogs & semester archives and trigger background refresh after first paint
+      const [cachedLogs, savedArchives, studentPersistentArchives] = await Promise.all([
+        loadCachedDateLogs(),
+        loadSemesterArchives(),
+        initialSnap.identity.studentId
+          ? loadPersistentSemesterArchives(initialSnap.identity.studentId)
+          : Promise.resolve({}),
+      ]);
       if (cancelled) return;
 
       const mergedLogs = { ...initialSnap.dateLogs, ...cachedLogs };
+      const mergedArchives = mergeSemesterArchives(
+        { ...studentPersistentArchives, ...savedArchives },
+        initialSnap.semesterArchives,
+      );
       const activeSnap: PortalSnapshot = {
         ...initialSnap,
         dateLogs: mergedLogs,
+        ...(Object.keys(mergedArchives).length > 0
+          ? { semesterArchives: mergedArchives }
+          : {}),
       };
-      if (Object.keys(cachedLogs).length > 0) {
+      if (
+        Object.keys(cachedLogs).length > 0 ||
+        Object.keys(mergedArchives).length > 0
+      ) {
         setSnapshot((prev) =>
           prev
-            ? { ...prev, dateLogs: { ...prev.dateLogs, ...cachedLogs } }
+            ? {
+                ...prev,
+                dateLogs: { ...prev.dateLogs, ...cachedLogs },
+                ...(Object.keys(mergedArchives).length > 0
+                  ? { semesterArchives: mergedArchives }
+                  : {}),
+              }
             : prev,
         );
       }

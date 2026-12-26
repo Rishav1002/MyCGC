@@ -148,15 +148,31 @@ export function toLocalIsoDate(d: Date = new Date()): string {
 }
 
 /** Parses DD-MM-YYYY, DD-Mon-YYYY, DD Mon, YYYY, MM/DD/YYYY, or MMM D, YYYY into YYYY-MM-DD. */
-export function parseFlexibleDateToIso(raw: string): string {
+export function parseFlexibleDateToIso(
+  raw: string,
+  slashOrder: 'dmy' | 'mdy' = 'dmy',
+): string {
   const trimmed = raw.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
   if (!trimmed) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
 
   const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
   if (dmy) {
-    const [, dd, mm, yyyy] = dmy;
-    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+    const first = Number(dmy[1]);
+    const second = Number(dmy[2]);
+    const yyyy = dmy[3];
+    let dd = first;
+    let mm = second;
+    if (slashOrder === 'mdy') {
+      if (first <= 12 && second <= 31) {
+        mm = first;
+        dd = second;
+      }
+    } else if (first <= 12 && second > 12) {
+      mm = first;
+      dd = second;
+    }
+    return `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
   }
 
   const dMonY = trimmed.match(/^(\d{1,2})[-\s]+([A-Za-z]{3,9})[-\s]+(\d{4})$/);
@@ -230,17 +246,26 @@ export interface TrendPoint {
 }
 
 const INVALID_FACULTY_RE =
-  /weekly\s*lec|tba|n\/a|offline|lecture|syllabus|assignment|download|attendance|subject|course|semester|pending|null|undefined|faculties|faculty\s+name|^[-–—.:\s]+$/i;
+  /weekly\s*lec|tba|n\/a|offline|lecture|syllabus|assignment|download|attendance|subject|course|semester|pending|null|undefined|faculties|faculty\s+name|^[-–—.:\s]+$|\b(?:submit|submission|due|deadline|oct|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|nov|dec|unit|chapter|module|notes|manual|lab\s*manual|tutorial|experiment|practical|ppt|pdf|doc|file|quiz|test|exam|mst|ese|paper|question|bank|solution|sheet|project|report|seminar|notice|circular|holiday|room|block|floor)\b/i;
 
-/** Rejects ERP column labels/placeholders (e.g. "Weekly Lec.", "TBA", "N/A", "Offline", "Lecture"). */
+const HONORIFIC_PREFIX_RE = /^(?:dr|prof|mr|mrs|ms|miss|er)\.?\s+/i;
+const VALID_FACULTY_CHARS_RE = /^[A-Za-z][A-Za-z.\s'-]{1,60}$/;
+
+/**
+ * Rejects ERP column labels, placeholders, dates, deadlines, E-Content/assignment strings
+ * (e.g. "Submit By 6th Oct", "Lab Manual", "Unit 4 Notes"), digits, and invalid punctuation.
+ */
 export function sanitizeFacultyName(raw?: string | null): string {
   if (!raw) return '';
   const cleaned = raw
     .replace(/^(?:faculty|teacher|instructor|taken\s*by|coordinator)\s*[:\-]\s*/i, '')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!cleaned || INVALID_FACULTY_RE.test(cleaned)) return '';
-  if (/^\d+(?:\.\d+)?%?$/.test(cleaned)) return '';
+  if (!cleaned) return '';
+  if (/\d/.test(cleaned)) return '';
+  if (!VALID_FACULTY_CHARS_RE.test(cleaned)) return '';
+  if (cleaned.split(' ').length > 6) return '';
+  if (INVALID_FACULTY_RE.test(cleaned)) return '';
   return cleaned;
 }
 
@@ -283,15 +308,40 @@ function getInitialVariants(fullName: string): string[] {
   return Array.from(new Set([all, firstLast]));
 }
 
+/**
+ * Returns true if `candidate` is a better faculty name than `current`:
+ * 1. Valid sanitized non-empty beats empty.
+ * 2. Full name beats initials/short code.
+ * 3. Honorific-prefixed name (Dr., Prof., Mr., etc.) beats non-honorific regardless of length.
+ * 4. Same tier breaks ties by longer string length.
+ */
+export function isBetterFacultyName(candidate: string, current?: string | null): boolean {
+  const cand = sanitizeFacultyName(candidate);
+  if (!cand) return false;
+  const cur = sanitizeFacultyName(current);
+  if (!cur) return true;
+
+  const candFull = isFullFacultyName(cand);
+  const curFull = isFullFacultyName(cur);
+  if (candFull && !curFull) return true;
+  if (curFull && !candFull) return false;
+
+  if (candFull && curFull) {
+    const candHon = HONORIFIC_PREFIX_RE.test(cand);
+    const curHon = HONORIFIC_PREFIX_RE.test(cur);
+    if (candHon && !curHon) return true;
+    if (curHon && !candHon) return false;
+  }
+
+  return cand.length > cur.length;
+}
+
 function chooseRicherFaculty(current: string | undefined, candidate: string): string {
   const cand = normalizeFacultyTitle(candidate);
-  if (!cand) return current || '';
-  if (!current) return cand;
-  const curFull = isFullFacultyName(current);
-  const candFull = isFullFacultyName(cand);
-  if (candFull && !curFull) return cand;
-  if (curFull && !candFull) return current;
-  return cand.length > current.length ? cand : current;
+  if (!cand) return sanitizeFacultyName(current);
+  const cur = sanitizeFacultyName(current);
+  if (!cur) return cand;
+  return isBetterFacultyName(cand, cur) ? cand : cur;
 }
 
 export interface FacultyDirectory {
@@ -568,6 +618,209 @@ export function computeExamStats(exams: ExamDateItem[], now = new Date()) {
   const avgGap = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : 0;
 
   return { sorted, nextExam, daysUntilNext, completedCount, remainingCount: upcoming.length, periodDays, avgGap, gaps };
+}
+
+const ROMAN_TO_SEM: Record<string, number> = {
+  i: 1,
+  ii: 2,
+  iii: 3,
+  iv: 4,
+  v: 5,
+  vi: 6,
+  vii: 7,
+  viii: 8,
+  ix: 9,
+  x: 10,
+};
+
+const ROMAN_SEM_RE =
+  /(?:^|[\s\-_.:(])(?:sem(?:ester)?\.?\s*[-:]?\s*)?(viii|vii|vi|iv|iii|ii|ix|x|v|i)(?:$|[\s\-_.:)])/i;
+
+export function getSemesterNumber(raw?: string | null): number {
+  const cleaned = (raw || '').trim();
+  if (!cleaned) return 0;
+  const digitMatch = cleaned.match(/(\d{1,2})/);
+  if (digitMatch) {
+    const n = Number(digitMatch[1]);
+    return Number.isFinite(n) ? n : 0;
+  }
+  const romanMatch = cleaned.match(ROMAN_SEM_RE);
+  if (romanMatch) {
+    return ROMAN_TO_SEM[romanMatch[1].toLowerCase()] ?? 0;
+  }
+  return 0;
+}
+
+export function normalizeSemesterLabel(raw?: string | null): string {
+  const cleaned = (raw || '').trim();
+  if (!cleaned) return '';
+  const digitMatch = cleaned.match(/(\d{1,2})/);
+  if (
+    digitMatch &&
+    /^(?:sem(?:ester)?\.?[\s\-_.:]*)?\d{1,2}(?:st|nd|rd|th)?(?:\s*sem(?:ester)?\.?)?$/i.test(
+      cleaned,
+    )
+  ) {
+    const n = Number(digitMatch[1]);
+    if (n >= 1 && n <= 12) {
+      return `Sem ${n}`;
+    }
+  }
+  const romanMatch = cleaned.match(
+    /^(?:sem(?:ester)?\.?[\s\-_.:]*)?(viii|vii|vi|iv|iii|ii|ix|x|v|i)(?:\s*sem(?:ester)?\.?)?$/i,
+  );
+  if (romanMatch) {
+    const n = ROMAN_TO_SEM[romanMatch[1].toLowerCase()];
+    if (n) return `Sem ${n}`;
+  }
+  return cleaned;
+}
+
+export type ExamTimingState = 'live' | 'upcoming' | 'completed';
+
+export interface ExamTimingInfo {
+  state: ExamTimingState;
+  startMins: number;
+  endMins: number;
+  minsRemaining: number;
+  durationMins: number;
+  progressPct: number;
+  daysAway: number | null;
+}
+
+export function parseExamTimeRange(fromTime: string, toTime: string): {
+  startMins: number;
+  endMins: number;
+} {
+  const cleanFrom = (fromTime || '').replace(/^[:\s-]+/, '').trim();
+  const cleanTo = (toTime || '').replace(/^[:\s-]+/, '').trim();
+  if (!cleanFrom && !cleanTo) return { startMins: 0, endMins: 0 };
+
+  let startMins = parseTimeToMins(cleanFrom);
+  let endMins = parseTimeToMins(cleanTo);
+  if (cleanFrom && !/[AP]M/i.test(cleanFrom) && startMins > 0 && startMins < 7 * 60) {
+    startMins += 12 * 60;
+  }
+  if (cleanTo && !/[AP]M/i.test(cleanTo) && endMins > 0 && endMins < 7 * 60) {
+    endMins += 12 * 60;
+  }
+  if (startMins > 0 && endMins > 0 && endMins <= startMins && !/[AP]M/i.test(cleanTo)) {
+    endMins += 12 * 60;
+  }
+  return { startMins, endMins };
+}
+
+export function getExamTimingInfo(exam: ExamDateItem, now: Date = new Date()): ExamTimingInfo {
+  const { startMins, endMins } = parseExamTimeRange(exam.fromTime, exam.toTime);
+  const durationMins = endMins > startMins ? endMins - startMins : 0;
+  const todayIso = toLocalIsoDate(now);
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+
+  if (!exam.isoDate) {
+    return {
+      state: 'upcoming',
+      startMins,
+      endMins,
+      minsRemaining: 0,
+      durationMins,
+      progressPct: 0,
+      daysAway: null,
+    };
+  }
+
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  const dateMs = new Date(`${exam.isoDate}T00:00:00`).getTime();
+  const daysAway = Number.isNaN(dateMs)
+    ? null
+    : Math.round((dateMs - todayStart.getTime()) / 86400000);
+
+  if (exam.isoDate < todayIso) {
+    return {
+      state: 'completed',
+      startMins,
+      endMins,
+      minsRemaining: 0,
+      durationMins,
+      progressPct: 100,
+      daysAway,
+    };
+  }
+
+  if (exam.isoDate > todayIso) {
+    return {
+      state: 'upcoming',
+      startMins,
+      endMins,
+      minsRemaining: 0,
+      durationMins,
+      progressPct: 0,
+      daysAway,
+    };
+  }
+
+  // Same calendar day (today)
+  if (startMins > 0 && endMins > startMins) {
+    if (nowMins >= endMins) {
+      return {
+        state: 'completed',
+        startMins,
+        endMins,
+        minsRemaining: 0,
+        durationMins,
+        progressPct: 100,
+        daysAway: 0,
+      };
+    }
+    if (nowMins >= startMins && nowMins < endMins) {
+      const minsRemaining = Math.max(1, endMins - nowMins);
+      const progressPct = Math.max(
+        4,
+        Math.min(100, ((nowMins - startMins) / durationMins) * 100),
+      );
+      return {
+        state: 'live',
+        startMins,
+        endMins,
+        minsRemaining,
+        durationMins,
+        progressPct,
+        daysAway: 0,
+      };
+    }
+  }
+
+  return {
+    state: 'upcoming',
+    startMins,
+    endMins,
+    minsRemaining: 0,
+    durationMins,
+    progressPct: 0,
+    daysAway: 0,
+  };
+}
+
+/**
+ * Returns true only when at least one current-semester end-sem exam exists
+ * (on or after `semesterStart` when provided) and every one of them has finished.
+ * Ignores MST/sessional/internal exams and previous semesters' completed exams.
+ */
+export function hasEndSemExamsFinished(
+  exams: ExamDateItem[],
+  semesterStart?: string,
+  now: Date = new Date(),
+): boolean {
+  if (!exams.length) return false;
+  const startIso =
+    semesterStart && /^\d{4}-\d{2}-\d{2}$/.test(semesterStart) ? semesterStart : '';
+  const endSemExams = exams.filter((ex) => {
+    if (!/end|ese|final|external|university/i.test(ex.examType || '')) return false;
+    if (startIso && ex.isoDate && ex.isoDate < startIso) return false;
+    return true;
+  });
+  if (endSemExams.length === 0) return false;
+  return endSemExams.every((ex) => getExamTimingInfo(ex, now).state === 'completed');
 }
 
 export function getNextRoutineSlot(slots: RoutineSlot[], now = new Date()): {

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronDown, Minus, Plus, RotateCcw, SlidersHorizontal, User } from 'lucide-react';
-import { computeAttendanceStats, sanitizeFacultyName } from '@/lib/attendance-math';
+import { computeAttendanceStats, formatFacultyDisplayName, isFullFacultyName, sanitizeFacultyName } from '@/lib/attendance-math';
 import { formatPct, toTitleCase } from '@/lib/format';
 import type { AttendanceStatus, SubjectAttendance } from '@/types/portal';
 
@@ -41,6 +41,8 @@ interface SubjectCardProps {
   goalPct: number;
   highlighted?: boolean;
   useFullCounts?: boolean;
+  preferPortalPct?: boolean;
+  facultyBySubject?: Record<string, string>;
   overallPresent?: number;
   overallTotal?: number;
   overallPortalPct?: number;
@@ -59,6 +61,8 @@ export function SubjectCard({
   goalPct,
   highlighted = false,
   useFullCounts = true,
+  preferPortalPct = false,
+  facultyBySubject,
   overallPresent = 0,
   overallTotal = 0,
   overallPortalPct = 0,
@@ -76,19 +80,23 @@ export function SubjectCard({
     ? subject.present
     : Math.round((subject.portalPct / 100) * estTotal);
 
-  const baseStats = hasExactCounts
-    ? computeAttendanceStats(subject.present, subject.total, goalPct)
-    : {
-        pct: subject.portalPct,
-        missed: 0,
-        safeToSkip: 0,
-        mustAttend: 0,
-        status: (subject.portalPct >= goalPct + 5
-          ? 'safe'
-          : subject.portalPct >= goalPct
-            ? 'warning'
-            : 'critical') as AttendanceStatus,
-      };
+  const portalStatus: AttendanceStatus =
+    subject.portalPct >= goalPct + 5
+      ? 'safe'
+      : subject.portalPct >= goalPct
+        ? 'warning'
+        : 'critical';
+
+  const baseStats =
+    hasExactCounts && !preferPortalPct
+      ? computeAttendanceStats(subject.present, subject.total, goalPct)
+      : {
+          ...(hasExactCounts
+            ? computeAttendanceStats(subject.present, subject.total, goalPct)
+            : { missed: 0, safeToSkip: 0, mustAttend: 0 }),
+          pct: subject.portalPct,
+          status: portalStatus,
+        };
 
   const simPresent = estPresent + addPresent;
   const simTotal = estTotal + addPresent + addAbsent;
@@ -114,7 +122,8 @@ export function SubjectCard({
     onSimDelta?.(subject.shortCode, nextP, nextA);
   };
 
-  const adviceText = hasExactCounts
+  const useExactAdvice = hasExactCounts && (!preferPortalPct || isModified);
+  const adviceText = useExactAdvice
     ? activeStats.pct >= goalPct
       ? activeStats.safeToSkip > 0
         ? `Safe to Skip ${activeStats.safeToSkip}`
@@ -131,7 +140,16 @@ export function SubjectCard({
       ? subject.fullName.trim()
       : toTitleCase(subject.fullName);
 
-  const facultyLabel = sanitizeFacultyName(subject.faculty);
+  const rawDirectFac = sanitizeFacultyName(subject.faculty);
+  const mapFac = sanitizeFacultyName(
+    facultyBySubject?.[subject.courseCode?.trim().toUpperCase() || ''] ||
+      facultyBySubject?.[subject.shortCode.trim().toUpperCase()] ||
+      '',
+  );
+  const facultyLabel =
+    mapFac && isFullFacultyName(mapFac) && !isFullFacultyName(rawDirectFac)
+      ? formatFacultyDisplayName(mapFac)
+      : rawDirectFac || (mapFac ? formatFacultyDisplayName(mapFac) : '');
 
   return (
     <article

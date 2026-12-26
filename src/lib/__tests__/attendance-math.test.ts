@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   computeAttendanceStats,
   deriveSubjectsAndTrend,
+  getSemesterNumber,
+  hasEndSemExamsFinished,
+  isBetterFacultyName,
   isSameAsStudentName,
+  normalizeSemesterLabel,
   sanitizeFacultyName,
 } from '@/lib/attendance-math';
-import type { PortalSnapshot } from '@/types/portal';
+import type { ExamDateItem, PortalSnapshot } from '@/types/portal';
 
 describe('attendance-math calculations and faculty sanitization', () => {
   it('computeAttendanceStats handles 0-class division guard, 75% target, and custom targets', () => {
@@ -38,12 +42,26 @@ describe('attendance-math calculations and faculty sanitization', () => {
     expect(recover.status).toBe('critical');
   });
 
-  it('sanitizeFacultyName & isSameAsStudentName filter placeholders and student self-names', () => {
+  it('sanitizeFacultyName & isSameAsStudentName filter placeholders, dates, documents, digits, and student self-names', () => {
     expect(sanitizeFacultyName('TBA')).toBe('');
     expect(sanitizeFacultyName('Weekly Lec.')).toBe('');
+    expect(sanitizeFacultyName('Submit By 6th Oct')).toBe('');
+    expect(sanitizeFacultyName('Lab Manual')).toBe('');
+    expect(sanitizeFacultyName('Unit 4 Notes')).toBe('');
+    expect(sanitizeFacultyName('Faculty 2026')).toBe('');
     expect(sanitizeFacultyName('Faculty: Dr. Grace Hopper')).toBe('Dr. Grace Hopper');
+    expect(sanitizeFacultyName('DR. HARMEET KAUR')).toBe('DR. HARMEET KAUR');
+    expect(sanitizeFacultyName("Mr. O'Connor")).toBe("Mr. O'Connor");
+    expect(sanitizeFacultyName('Prof. A. K. Sharma')).toBe('Prof. A. K. Sharma');
     expect(isSameAsStudentName('Alex Student', '  alex   student ')).toBe(true);
     expect(isSameAsStudentName('Dr. Grace Hopper', 'Alex Student')).toBe(false);
+  });
+
+  it('isBetterFacultyName prefers honorific-prefixed full names over longer non-honorific names', () => {
+    expect(isBetterFacultyName('Dr. Harmeet Kaur', 'Harmeet Kaur Sand')).toBe(true);
+    expect(isBetterFacultyName('Harmeet Kaur Sand', 'Dr. Harmeet Kaur')).toBe(false);
+    expect(isBetterFacultyName('Dr. Harmeet Kaur', 'HK')).toBe(true);
+    expect(isBetterFacultyName('Submit By 6th Oct', 'Dr. Harmeet Kaur')).toBe(false);
   });
 
   it('deriveSubjectsAndTrend combines chartData, dateLogs, and weeklyRoutine while filtering student name', () => {
@@ -176,5 +194,79 @@ describe('attendance-math calculations and faculty sanitization', () => {
     expect(cs101?.faculty).toBe('Dr. Ada Lovelace');
     expect(cs101l?.faculty).not.toBe('Alex Student');
     expect(cs101l?.faculty).toBe('Dr. Ada Lovelace');
+  });
+
+  it('hasEndSemExamsFinished ignores MST exams and previous semesters before semesterStart', () => {
+    const baseExam: Omit<ExamDateItem, 'examType' | 'isoDate' | 'dateStr'> = {
+      subjectShort: 'CS101',
+      subjectCode: 'CS101',
+      subjectName: 'Algorithms',
+      fromTime: '09:30 AM',
+      toTime: '12:30 PM',
+      location: 'Block 3',
+      blockNo: '3',
+    };
+
+    const now = new Date('2027-02-01T10:00:00');
+
+    // MST-only completed exams must never trigger the save banner
+    expect(
+      hasEndSemExamsFinished(
+        [{ ...baseExam, examType: 'MST-1', isoDate: '2027-01-15', dateStr: '15/01/2027' }],
+        '2027-01-10',
+        now,
+      ),
+    ).toBe(false);
+
+    // Previous semester's completed end-sem exams before semesterStart must not trigger
+    expect(
+      hasEndSemExamsFinished(
+        [{ ...baseExam, examType: 'End Sem', isoDate: '2026-12-10', dateStr: '10/12/2026' }],
+        '2027-01-10',
+        now,
+      ),
+    ).toBe(false);
+
+    // Mix of completed and upcoming current-semester end-sem exams -> false
+    expect(
+      hasEndSemExamsFinished(
+        [
+          { ...baseExam, examType: 'End Sem', isoDate: '2027-01-25', dateStr: '25/01/2027' },
+          { ...baseExam, examType: 'End Sem', isoDate: '2027-02-05', dateStr: '05/02/2027' },
+        ],
+        '2027-01-10',
+        now,
+      ),
+    ).toBe(false);
+
+    // All current-semester end-sem exams completed -> true
+    expect(
+      hasEndSemExamsFinished(
+        [
+          { ...baseExam, examType: 'End Sem', isoDate: '2026-12-10', dateStr: '10/12/2026' },
+          { ...baseExam, examType: 'End Sem', isoDate: '2027-01-25', dateStr: '25/01/2027' },
+        ],
+        '2027-01-10',
+        now,
+      ),
+    ).toBe(true);
+  });
+
+  it('supports numeric, ordinal, and Roman numeral semester labels from Sem 1 through Sem 10', () => {
+    const romans = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+    const ordinals = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
+
+    for (let n = 1; n <= 8; n++) {
+      expect(getSemesterNumber(`Sem ${n}`)).toBe(n);
+      expect(normalizeSemesterLabel(`Sem ${n}`)).toBe(`Sem ${n}`);
+      expect(normalizeSemesterLabel(`${ordinals[n - 1]} Semester`)).toBe(`Sem ${n}`);
+      expect(getSemesterNumber(`${ordinals[n - 1]} Semester`)).toBe(n);
+    }
+
+    romans.forEach((rom, idx) => {
+      const expected = idx + 1;
+      expect(getSemesterNumber(`SEM ${rom}`)).toBe(expected);
+      expect(normalizeSemesterLabel(`SEM ${rom}`)).toBe(`Sem ${expected}`);
+    });
   });
 });

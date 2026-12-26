@@ -1,17 +1,25 @@
 import { get, set, del } from 'idb-keyval';
 import {
   getDefaultSemesterStart,
+  isBetterFacultyName,
   isSameAsStudentName,
   sanitizeFacultyName,
 } from '@/lib/attendance-math';
-import type { LectureLogEntry, PortalSnapshot, UserSettings } from '@/types/portal';
+import type {
+  LectureLogEntry,
+  PortalSnapshot,
+  SemesterArchiveRecord,
+  UserSettings,
+} from '@/types/portal';
 
 const SNAPSHOT_KEY = 'my_cgc_snapshot_v1';
 const DATELOGS_KEY = 'my_cgc_datelogs_v1';
+const SEM_ARCHIVES_KEY = 'my_cgc_sem_archives_v1';
 const SETTINGS_KEY = 'my_cgc_settings_v1';
 const LAST_STUDENT_KEY = 'my_cgc_student_hint_v1';
 const LAST_FULL_SYNC_KEY = 'my_cgc_last_full_sync_v1';
-const FACULTY_MAP_KEY = 'my_cgc_faculty_map_v1';
+const LAST_SYNC_MODE_KEY = 'my_cgc_last_sync_mode_v1';
+const FACULTY_MAP_KEY = 'my_cgc_faculty_map_v2';
 
 const LEGACY_LOCAL_KEYS = [
   'cgc_pulse_creds_v1',
@@ -22,6 +30,8 @@ const LEGACY_LOCAL_KEYS = [
   'cgc_mate_faculty_map_v2',
   'cgc_mate_sealed_session_v1',
   'cgc_mate_sidebar_collapsed_v1',
+  'my_cgc_faculty_map_v1',
+  'my_cgc_sem_save_dismissed_v1',
 ];
 
 const LEGACY_SESSION_KEYS = [
@@ -38,7 +48,7 @@ const LEGACY_IDB_KEYS = [
 
 export const DEFAULT_SETTINGS: UserSettings = {
   attendanceGoal: 75,
-  subjectSort: 'default',
+  subjectSort: 'low-high',
   theme: 'auto',
   showFeeAlert: true,
   autoRefreshOnOpen: false,
@@ -72,11 +82,10 @@ export function mergeFacultyMaps(
   const absorb = (source?: Record<string, string> | null) => {
     if (!source) return;
     for (const [k, v] of Object.entries(source)) {
-      const key = k.trim();
+      const key = k.trim().toUpperCase();
       const val = sanitizeFacultyName(v);
       if (!key || !val || isSameAsStudentName(val, studentName)) continue;
-      const prev = merged[key];
-      if (!prev || val.length > prev.length) {
+      if (isBetterFacultyName(val, merged[key])) {
         merged[key] = val;
       }
     }
@@ -157,7 +166,14 @@ export async function saveCachedSnapshot(snapshot: PortalSnapshot): Promise<void
     if (cleaned.facultyBySubject && Object.keys(cleaned.facultyBySubject).length > 0) {
       saveCachedFacultyMap(cleaned.facultyBySubject);
     }
-    await set(SNAPSHOT_KEY, cleaned);
+    // Strip fields stored in dedicated IndexedDB keys (my_cgc_datelogs_v1 / my_cgc_sem_archives_v1)
+    // to avoid double-serializing large history blobs on every sync.
+    const slim: PortalSnapshot = {
+      ...cleaned,
+      dateLogs: {},
+      semesterArchives: undefined,
+    };
+    await set(SNAPSHOT_KEY, slim);
   } catch {
     // Ignore storage quota errors gracefully
   }
@@ -179,12 +195,69 @@ export async function saveCachedDateLogs(logs: Record<string, LectureLogEntry[]>
   }
 }
 
+function persistentSemArchivesKey(studentId: string): string {
+  return `${SEM_ARCHIVES_KEY}:${studentId.trim().toUpperCase()}`;
+}
+
+export async function loadSemesterArchives(): Promise<Record<string, SemesterArchiveRecord>> {
+  try {
+    return (await get<Record<string, SemesterArchiveRecord>>(SEM_ARCHIVES_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveSemesterArchives(
+  archives: Record<string, SemesterArchiveRecord>,
+): Promise<void> {
+  try {
+    await set(SEM_ARCHIVES_KEY, archives);
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+/** Loads semester archives persisted per studentId so they survive logout & re-login. */
+export async function loadPersistentSemesterArchives(
+  studentId: string,
+): Promise<Record<string, SemesterArchiveRecord>> {
+  const normalizedId = studentId.trim();
+  if (!normalizedId) return {};
+  try {
+    return (
+      (await get<Record<string, SemesterArchiveRecord>>(
+        persistentSemArchivesKey(normalizedId),
+      )) || {}
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** Saves semester archives scoped by studentId (never cleared on logout). */
+export async function savePersistentSemesterArchives(
+  studentId: string,
+  archives: Record<string, SemesterArchiveRecord>,
+): Promise<void> {
+  const normalizedId = studentId.trim();
+  if (!normalizedId) return;
+  try {
+    await set(persistentSemArchivesKey(normalizedId), archives);
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
 export function loadSettings(): UserSettings {
   if (typeof window === 'undefined') return DEFAULT_SETTINGS;
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const merged: UserSettings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (merged.subjectSort === 'default') {
+      merged.subjectSort = 'low-high';
+    }
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -249,10 +322,34 @@ export function saveLastFullSyncAt(iso: string | null): void {
   }
 }
 
+export function loadLastSyncMode(): 'quick' | 'full' | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LAST_SYNC_MODE_KEY);
+    return raw === 'quick' || raw === 'full' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastSyncMode(mode: 'quick' | 'full' | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (mode) {
+      localStorage.setItem(LAST_SYNC_MODE_KEY, mode);
+    } else {
+      localStorage.removeItem(LAST_SYNC_MODE_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export async function clearAllLocalData(): Promise<void> {
   try {
     await del(SNAPSHOT_KEY);
     await del(DATELOGS_KEY);
+    await del(SEM_ARCHIVES_KEY);
   } catch {
     // Ignore
   }
@@ -261,6 +358,7 @@ export async function clearAllLocalData(): Promise<void> {
     try {
       localStorage.removeItem(LAST_STUDENT_KEY);
       localStorage.removeItem(LAST_FULL_SYNC_KEY);
+      localStorage.removeItem(LAST_SYNC_MODE_KEY);
       localStorage.removeItem(FACULTY_MAP_KEY);
     } catch {
       // Ignore

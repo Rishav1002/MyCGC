@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 import { SYNC_MODES } from '@/lib/nav-config';
 import { useSyncProgress } from '@/hooks/useSyncProgress';
 
@@ -65,22 +65,24 @@ interface SyncSplitButtonProps {
   isSyncing: boolean;
   syncStage?: string | null;
   batchProgress?: { done: number; total: number } | null;
+  syncToast?: string | null;
   onQuickSync: () => void;
   onFullSync: () => void;
+  variant?: 'default' | 'dark-card';
 }
 
 export function SyncSplitButton({
   isSyncing,
   syncStage,
   batchProgress,
+  syncToast,
   onQuickSync,
   onFullSync,
+  variant = 'default',
 }: SyncSplitButtonProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const { hasBatch, syncProgress } = useSyncProgress(isSyncing, batchProgress, {
-    basePct: 18,
-  });
+  const { syncProgress } = useSyncProgress(isSyncing, batchProgress);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -109,21 +111,14 @@ export function SyncSplitButton({
   }, [menuOpen]);
 
   const effectiveMenuOpen = menuOpen && !isSyncing;
-  const syncingLabel = hasBatch
-    ? `Syncing · ${batchProgress!.done}/${batchProgress!.total}d`
-    : 'Syncing…';
+  const stageLabel =
+    syncStage && /logging/i.test(syncStage) ? 'Logging in…' : 'Syncing…';
+  const showSyncedTick = Boolean(!isSyncing && syncToast === 'Synced');
 
-  const renderLiquidContent = (textClass: string) => (
-    <div
-      className={`flex items-center justify-center gap-1.5 px-4 w-full h-9 text-xs font-bold tnum ${textClass}`}
-    >
-      <RefreshCw
-        className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-        aria-hidden="true"
-      />
-      <span className="truncate">{syncingLabel}</span>
-    </div>
-  );
+  const trackClass =
+    variant === 'dark-card'
+      ? 'bg-white/10 border border-white/20 text-white'
+      : 'bg-[var(--bg-inset)] border border-[var(--brand-spine)]/40 text-[var(--text-ink)]';
 
   return (
     <div ref={wrapRef} className="relative inline-flex overflow-visible">
@@ -131,80 +126,69 @@ export function SyncSplitButton({
         <div
           role="status"
           aria-live="polite"
-          aria-label={syncStage || syncingLabel}
-          className="relative overflow-hidden rounded-full h-9 min-w-[132px] bg-[var(--bg-inset)] border border-[var(--brand-spine)]/40 text-[var(--text-ink)] select-none"
+          aria-label={stageLabel}
+          className={`relative overflow-hidden rounded-full h-9 w-[132px] px-3 inline-flex items-center justify-center select-none ${trackClass}`}
         >
-          {/* Base unfilled track label (high-contrast in light & dark mode) */}
-          <div className="relative z-10">{renderLiquidContent('')}</div>
-
-          {/* Clipped orange liquid water-fill layer + mirrored high-contrast dark label */}
+          {/* Smooth minimal progress fill bar (no percentage text) */}
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 z-20 overflow-hidden bg-[var(--brand-spine)] transition-[clip-path] duration-300 ease-out motion-reduce:transition-none ${
-              hasBatch ? '' : 'liquid-indeterminate-fill'
-            }`}
-            style={
-              hasBatch
-                ? { clipPath: `inset(0 ${Math.max(0, 100 - syncProgress)}% 0 0)` }
-                : undefined
-            }
+            className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--brand-spine)] transition-[width] duration-300 ease-out motion-reduce:transition-none"
+            style={{ width: `${syncProgress}%` }}
+          />
+          {/* Base track label */}
+          <div className="relative z-10 inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap">
+            <RefreshCw
+              className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            <span>{stageLabel}</span>
+          </div>
+          {/* High-contrast dark label clipped to match the orange fill */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-20 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-bold text-[#101218] whitespace-nowrap transition-[clip-path] duration-300 ease-out motion-reduce:transition-none"
+            style={{
+              clipPath: `inset(0 ${Math.max(0, 100 - syncProgress)}% 0 0)`,
+            }}
           >
-            {/* Dual flowing liquid wave crest */}
-            <svg
-              viewBox="0 0 240 20"
-              preserveAspectRatio="none"
-              className="liquid-wave-flow absolute top-0 left-0 w-[200%] h-2.5 opacity-35"
-            >
-              <path
-                d="M0,10 C30,2 60,18 90,10 C120,2 150,18 180,10 C210,2 225,14 240,10 L240,0 L0,0 Z"
-                fill="#FFFFFF"
-              />
-            </svg>
-            <svg
-              viewBox="0 0 240 20"
-              preserveAspectRatio="none"
-              className="liquid-wave-flow-slow absolute bottom-0 left-0 w-[200%] h-2.5 opacity-25"
-            >
-              <path
-                d="M0,10 C30,18 60,2 90,10 C120,18 150,2 180,10 C210,18 225,6 240,10 L240,20 L0,20 Z"
-                fill="#101218"
-              />
-            </svg>
-
-            {renderLiquidContent('relative z-10 text-[#101218]')}
+            <RefreshCw
+              className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+            <span>{stageLabel}</span>
           </div>
         </div>
       ) : (
-        <div className="inline-flex items-center rounded-full bg-[var(--brand-spine)] text-[#101218] shadow-sm">
-          <button
-            type="button"
-            onClick={() => {
-              setMenuOpen(false);
-              onQuickSync();
-            }}
-            aria-label="Quick Sync"
-            className="h-9 pl-3.5 pr-2.5 rounded-l-full inline-flex items-center gap-1.5 text-xs font-bold hover:opacity-90 transition-opacity motion-reduce:transition-none cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Sync</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            aria-label="Sync options"
-            aria-expanded={effectiveMenuOpen}
-            aria-haspopup="menu"
-            className="h-9 px-2 rounded-r-full border-l border-black/15 inline-flex items-center justify-center hover:opacity-90 transition-opacity motion-reduce:transition-none cursor-pointer"
-          >
-            <ChevronDown
-              className={`h-3.5 w-3.5 transition-transform duration-150 motion-reduce:transition-none ${
-                effectiveMenuOpen ? 'rotate-180' : ''
-              }`}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          aria-label="Sync options"
+          aria-expanded={effectiveMenuOpen}
+          aria-haspopup="menu"
+          className={`h-9 w-[132px] px-3 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap shadow-sm hover:opacity-90 transition-colors motion-reduce:transition-none cursor-pointer ${
+            showSyncedTick
+              ? 'bg-[var(--status-safe-bg)] text-[var(--status-safe)] border border-[var(--status-safe)]/35'
+              : 'bg-[var(--brand-spine)] text-[#101218]'
+          }`}
+        >
+          {showSyncedTick ? (
+            <>
+              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Synced</span>
+            </>
+          ) : (
+            <>
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Sync</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform duration-150 motion-reduce:transition-none ${
+                  effectiveMenuOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </>
+          )}
+        </button>
       )}
 
       {effectiveMenuOpen && (
