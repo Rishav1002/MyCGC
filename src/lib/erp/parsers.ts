@@ -1403,36 +1403,29 @@ export function parseSubjectDetailsPage(
   });
 
   // 2. Assignments tab (#assign)
-  const assignHeaders: string[] = [];
-  const headerRow = $('#assign thead tr').first().length
-    ? $('#assign thead tr').first()
-    : $('#assign tr')
-        .filter((_, r) => $(r).find('th').length > 0)
-        .first();
-  if (headerRow.length) {
-    headerRow.find('th').each((_, th) => {
-      assignHeaders.push(clean($(th).text()).toLowerCase());
-    });
-  }
-  const totalMarksColIdx = assignHeaders.findIndex((h) =>
-    /\b(?:max(?:imum)?|total|out\s*of)\b.*\b(?:marks?|score|points?)?\b|\bmm\b/i.test(h),
-  );
-  const obtainedMarksColIdx = assignHeaders.findIndex(
-    (h, i) =>
-      i !== totalMarksColIdx &&
-      /\b(?:obt(?:ained)?|scored?|marks?|awarded)\b/i.test(h),
-  );
-
   const assignMetaLineRe =
     /^(?:assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|faculty\s*name|marks?|obt(?:ained)?|total|max(?:imum)?|days?\s*to\s*go|status|download|view|sr\.?\s*no|upload)\b/i;
 
-  const isNoiseAssignmentLine = (rawLine: string): boolean => {
+  const assignChromeTitleRe =
+    /^(?:sr\.?\s*no|remarks?|semester|subject|upload|select\s+file|choose\s+file|action|status)$/i;
+
+  const honorificPersonRe =
+    /^(?:dr|mr|ms|mrs|prof|er)\.?\s+[a-z]+(?:\s+[a-z]+){0,3}$/i;
+
+  const normalizeCompare = (raw: string): string =>
+    clean(raw)
+      .toLowerCase()
+      .replace(/\b(?:dr|mr|ms|mrs|prof|er)\.?\s+/g, '')
+      .replace(/[-_–—]+/g, ' ')
+      .replace(/[^a-z0-9\s]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const isMetaBoundaryLine = (rawLine: string): boolean => {
     const line = clean(rawLine);
-    if (!line) return true;
+    if (!line) return false;
     if (assignMetaLineRe.test(line)) return true;
-    if (/^\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?$/.test(line)) return true;
-    if (/^\d+\s*days?\s*(?:to\s*go|left|remaining)$/i.test(line)) return true;
-    if (/^days?\s*(?:to\s*go|left|remaining)$/i.test(line)) return true;
+    if (/^\d*\s*days?\s*(?:to\s*go|left|remaining)$/i.test(line)) return true;
     if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(line)) return true;
     if (/^\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}$/.test(line)) return true;
     if (
@@ -1442,6 +1435,14 @@ export function parseSubjectDetailsPage(
     ) {
       return true;
     }
+    return false;
+  };
+
+  const isNoiseAssignmentLine = (rawLine: string): boolean => {
+    const line = clean(rawLine);
+    if (!line) return true;
+    if (isMetaBoundaryLine(line)) return true;
+    if (/^\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?$/.test(line)) return true;
     if (
       /^(?:marks?|obt(?:ained)?|total\s*marks?|faculty\s*name\.?|assign\s*dt\.?|submission\s*dt\.?)\s*[:\-]?$/i.test(
         line,
@@ -1526,7 +1527,7 @@ export function parseSubjectDetailsPage(
 
   const normalizeAssignmentTitle = (rawTitle: string): string => {
     const t = clean(rawTitle);
-    const numMatch = t.match(/^(assignment|experiment|lab)\s*#?\s*(\d+)$/i);
+    const numMatch = t.match(/^(assignment|experiment|lab)\s*[-#:]?\s*(\d+)$/i);
     if (numMatch) {
       const prefix = numMatch[1].charAt(0).toUpperCase() + numMatch[1].slice(1).toLowerCase();
       return `${prefix} ${numMatch[2]}`;
@@ -1551,7 +1552,11 @@ export function parseSubjectDetailsPage(
 
   const cloneWithoutNoiseContainers = (node: ReturnType<typeof $>): ReturnType<typeof $> => {
     const clone = node.clone();
-    clone.find('button, a, .badge, .label, .status, [class*="status" i], [class*="countdown" i], [class*="days" i]').remove();
+    clone
+      .find(
+        'button, a, .badge, .label, .status, .modal, [role="dialog"], [class*="status" i], [class*="countdown" i], [class*="days" i]',
+      )
+      .remove();
     clone.find('div, span, p, small').each((_, child) => {
       const childEl = $(child);
       if (childEl.children('div, p, h1, h2, h3, h4, h5, h6, table').length > 0) return;
@@ -1569,112 +1574,290 @@ export function parseSubjectDetailsPage(
       .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b/g, ' ')
       .replace(/\b\d+\s*days?\s*(?:to\s*go|left|remaining)\b/gi, ' ');
 
-  $('#assign tr, #assign .well, #assign .card').each((idx, el) => {
-    const isRow = el.tagName?.toLowerCase() === 'tr';
-    if (isRow && $(el).find('th').length) return;
-    if (!isRow && $(el).find('.well, .card').length > 0) return;
-    const tds = isRow ? $(el).find('td') : null;
-    const node = $(el);
-    const cleanedNode = isRow ? node : cloneWithoutNoiseContainers(node);
-
-    let rawTitle = '';
-    let rawDescription = '';
-    if (isRow && tds) {
-      const firstCellText = clean(tds.eq(0).text());
-      const startsWithSerial = /^\d+\.?$/.test(firstCellText) && tds.length > 1;
-      const titleColIdx = startsWithSerial ? 1 : 0;
-      const titleCell = tds.eq(titleColIdx);
-      const cellLines = extractLines(titleCell).filter((l) => !isNoiseAssignmentLine(l));
-      rawTitle = cellLines[0] || '';
-      if (!rawTitle) {
-        const fallback = clean(titleCell.text());
-        if (!isNoiseAssignmentLine(fallback)) rawTitle = fallback;
-      }
-      for (let i = 1; i < cellLines.length; i++) {
-        const line = cellLines[i];
-        if (line.toLowerCase() === rawTitle.toLowerCase()) continue;
-        rawDescription = line;
-        break;
-      }
-      if (!rawDescription && tds.length > titleColIdx + 1) {
-        const maybeDesc = clean(tds.eq(titleColIdx + 1).text());
-        if (
-          maybeDesc &&
-          maybeDesc.length <= 220 &&
-          !isNoiseAssignmentLine(maybeDesc) &&
-          maybeDesc.toLowerCase() !== rawTitle.toLowerCase()
-        ) {
-          rawDescription = maybeDesc;
-        }
-      }
-    } else {
-      const headingCandidates = cleanedNode
-        .find('h1, h2, h3, h4, h5, .card-header, .card-title, .panel-heading, .box-title, .title, strong, b')
-        .toArray();
-      for (const hEl of headingCandidates) {
-        const lines = extractLines($(hEl)).filter((l) => !isNoiseAssignmentLine(l));
-        if (lines.length > 0) {
-          rawTitle = lines[0];
-          if (lines.length > 1 && lines[1].toLowerCase() !== rawTitle.toLowerCase()) {
-            rawDescription = lines[1];
-          }
-          break;
-        }
-      }
-
-      const allCleanLines = extractLines(cleanedNode).filter((l) => !isNoiseAssignmentLine(l));
-      if (!rawTitle && allCleanLines.length > 0) {
-        rawTitle = allCleanLines[0];
-      }
-
-      if (!rawDescription && rawTitle) {
-        const titleIdx = allCleanLines.findIndex(
-          (l) => l.toLowerCase() === rawTitle.toLowerCase(),
-        );
-        const startIdx = titleIdx >= 0 ? titleIdx + 1 : 0;
-        for (let i = startIdx; i < allCleanLines.length; i++) {
-          const line = allCleanLines[i];
-          if (line.toLowerCase() === rawTitle.toLowerCase()) continue;
-          rawDescription = line;
-          break;
-        }
-      }
+  const isExcludedAssignNode = (node: ReturnType<typeof $>): boolean => {
+    if (
+      node.closest(
+        '.modal, .modal-dialog, .modal-content, .modal-body, [role="dialog"], thead, tfoot',
+      ).length > 0
+    ) {
+      return true;
     }
+    if (node.find('input:not([type="hidden"]), textarea, select').length > 0) {
+      return true;
+    }
+    return false;
+  };
 
-    const title = normalizeAssignmentTitle(rawTitle);
-    if (!title || /^sr\.?\s*no$/i.test(title)) return;
+  const assignHeaders: string[] = [];
+  const headerRow = $('#assign thead tr').first().length
+    ? $('#assign thead tr').first()
+    : $('#assign tr')
+        .filter((_, r) => {
+          const rEl = $(r);
+          return !isExcludedAssignNode(rEl) && rEl.find('th').length > 0;
+        })
+        .first();
+  if (headerRow.length) {
+    headerRow.find('th').each((_, th) => {
+      assignHeaders.push(clean($(th).text()).toLowerCase());
+    });
+  }
+  const totalMarksColIdx = assignHeaders.findIndex((h) =>
+    /\b(?:max(?:imum)?|total|out\s*of)\b.*\b(?:marks?|score|points?)?\b|\bmm\b/i.test(h),
+  );
+  const obtainedMarksColIdx = assignHeaders.findIndex(
+    (h, i) =>
+      i !== totalMarksColIdx &&
+      /\b(?:obt(?:ained)?|scored?|marks?|awarded)\b/i.test(h),
+  );
 
-    const formattedDesc = formatAssignmentDescription(rawDescription);
-    const description =
-      formattedDesc &&
-      formattedDesc.toLowerCase() !== title.toLowerCase() &&
-      !/^\d+(?:\.\d+)?$/.test(formattedDesc)
-        ? formattedDesc
-        : undefined;
+  const hasAssignmentFingerprint = (
+    node: ReturnType<typeof $>,
+    rawText: string,
+    dates: string[],
+    hasActionLink: boolean,
+  ): boolean => {
+    if (dates.length > 0) return true;
+    if (
+      /\b(?:assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|total\s*marks?|days?\s*to\s*go|obt(?:ained)?\s*[:\-])\b/i.test(
+        rawText,
+      )
+    ) {
+      return true;
+    }
+    if (
+      /\b(?:submitted|not\s*submitted|evaluated|overdue)\b/i.test(rawText) &&
+      (hasActionLink || node.find('a[href], button').length > 0)
+    ) {
+      return true;
+    }
+    return false;
+  };
 
-    const rawText = clean(node.text());
-    const nodeLines = extractLines(node);
-    const dates = rawText.match(/\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b/g) || [];
-    const submitted = /\bsubmitted\b/i.test(rawText) && !/\bnot\s*submitted\b/i.test(rawText)
-      ? true
-      : /\b(evaluated|checked)\b/i.test(rawText) ||
-        (/\b(done|completed)\b/i.test(rawText) && !/\bnot\s*(?:done|completed)\b/i.test(rawText));
-    const link = node.find('a[href]').attr('href') || '';
-
-    // Extract optional Faculty Name.: <name> from assignment card/row
-    let faculty: string | undefined;
-    const facultySources = [...nodeLines, rawText];
-    for (const src of facultySources) {
+  const extractFacultyFromNode = (
+    node: ReturnType<typeof $>,
+    nodeLines: string[],
+    rawText: string,
+  ): string | undefined => {
+    // 1. Same-line match on individual lines, then collapsed rawText
+    for (const src of [...nodeLines, rawText]) {
       const fm = src.match(
         /\bfaculty\s*(?:name)?\.?\s*[:\-]\s*(.+?)(?=\s*(?:\b(?:marks?|obt(?:ained)?|total|max(?:imum)?|assign(?:ed)?\s*(?:dt|date)|sub(?:mission)?\s*(?:dt|date)|due\s*(?:dt|date)|days?\s*to\s*go|status|download|view)\b|$))/i,
       );
       if (!fm) continue;
       const cleanedFac = sanitizeFacultyName(fm[1]);
       if (cleanedFac) {
-        faculty = formatFacultyDisplayName(cleanedFac);
-        break;
+        return formatFacultyDisplayName(cleanedFac);
       }
     }
+
+    // 2. Label on line i, value on line i + 1
+    for (let i = 0; i < nodeLines.length - 1; i++) {
+      if (/^faculty\s*(?:name)?\.?\s*[:\-]?$/i.test(nodeLines[i])) {
+        const cleanedFac = sanitizeFacultyName(nodeLines[i + 1]);
+        if (cleanedFac) {
+          return formatFacultyDisplayName(cleanedFac);
+        }
+      }
+    }
+
+    // 3. Split-tag DOM sibling right after a "Faculty Name" label element
+    let siblingFaculty: string | undefined;
+    node.find('span, label, strong, b, td, th, dt, div, p').each((_, tagEl) => {
+      const tag = $(tagEl);
+      if (tag.children('span, div, p, strong, b, table').length > 0) return;
+      const lbl = clean(tag.text());
+      if (!/^faculty\s*(?:name)?\.?\s*[:\-]?$/i.test(lbl)) return;
+
+      const nextTexts: string[] = [];
+      const nextSib = tag.next();
+      if (nextSib.length) nextTexts.push(clean(nextSib.text()));
+      const parentNext = tag.parent().next();
+      if (parentNext.length) nextTexts.push(clean(parentNext.text()));
+
+      for (const candidate of nextTexts) {
+        if (!candidate || isMetaBoundaryLine(candidate)) continue;
+        const cleanedFac = sanitizeFacultyName(candidate);
+        if (cleanedFac) {
+          siblingFaculty = formatFacultyDisplayName(cleanedFac);
+          return false;
+        }
+      }
+    });
+
+    return siblingFaculty;
+  };
+
+  const seenAssignmentKeys = new Set<string>();
+
+  const parseAssignCandidate = (el: (typeof $) extends never ? never : Parameters<typeof $>[0], idx: number, isRow: boolean) => {
+    const node = $(el);
+    if (isExcludedAssignNode(node)) return;
+    if (isRow && node.find('th').length > 0) return;
+
+    const rawText = clean(node.text());
+    const nodeLines = extractLines(node);
+    const dates =
+      rawText.match(
+        /\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\b/g,
+      ) || [];
+    const link = node.find('a[href]').attr('href') || '';
+    const hasActionLink = Boolean(link && link !== '#') || node.find('button').length > 0;
+
+    // Mandatory positive assignment fingerprint gate (kills phantom modal/filter cards)
+    if (!hasAssignmentFingerprint(node, rawText, dates, hasActionLink)) {
+      return;
+    }
+
+    // Extract faculty FIRST so description can never match or leak the faculty name
+    const faculty = extractFacultyFromNode(node, nodeLines, rawText);
+    const facultyNormKey = faculty ? normalizeCompare(faculty) : '';
+
+    const isBadDescription = (
+      cand: string,
+      normTitle: string,
+      normRawTitle: string,
+    ): boolean => {
+      const trimmed = clean(cand);
+      if (!trimmed || !/[A-Za-z]/.test(trimmed)) return true;
+      if (isNoiseAssignmentLine(trimmed)) return true;
+      if (honorificPersonRe.test(trimmed)) return true;
+      const normCand = normalizeCompare(trimmed);
+      if (!normCand) return true;
+      if (normCand === normTitle || normCand === normRawTitle) return true;
+      if (facultyNormKey) {
+        if (normCand === facultyNormKey) return true;
+        if (
+          normCand.length >= 5 &&
+          facultyNormKey.length >= 5 &&
+          (normCand.includes(facultyNormKey) || facultyNormKey.includes(normCand))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const tds = isRow ? node.find('td') : null;
+    const cleanedNode = isRow ? node : cloneWithoutNoiseContainers(node);
+
+    let rawTitle = '';
+    let rawDescription = '';
+
+    if (isRow && tds) {
+      const firstCellText = clean(tds.eq(0).text());
+      const startsWithSerial = /^\d+\.?$/.test(firstCellText) && tds.length > 1;
+      const titleColIdx = startsWithSerial ? 1 : 0;
+      const titleCell = tds.eq(titleColIdx);
+      const cellLines = extractLines(titleCell);
+      for (const line of cellLines) {
+        if (isMetaBoundaryLine(line)) break;
+        if (!isNoiseAssignmentLine(line)) {
+          rawTitle = line;
+          break;
+        }
+      }
+      if (!rawTitle) {
+        const fallback = clean(titleCell.text());
+        if (!isNoiseAssignmentLine(fallback)) rawTitle = fallback;
+      }
+
+      if (rawTitle) {
+        const normRaw = normalizeCompare(rawTitle);
+        const normNorm = normalizeCompare(normalizeAssignmentTitle(rawTitle));
+        const tIdx = cellLines.findIndex(
+          (l) => l.toLowerCase() === rawTitle.toLowerCase(),
+        );
+        for (let i = Math.max(0, tIdx + 1); i < cellLines.length; i++) {
+          const line = cellLines[i];
+          if (isMetaBoundaryLine(line)) break;
+          if (!isBadDescription(line, normNorm, normRaw)) {
+            rawDescription = line;
+            break;
+          }
+        }
+        if (!rawDescription && tds.length > titleColIdx + 1) {
+          const maybeDesc = clean(tds.eq(titleColIdx + 1).text());
+          if (
+            maybeDesc &&
+            maybeDesc.length <= 220 &&
+            !isBadDescription(maybeDesc, normNorm, normRaw)
+          ) {
+            rawDescription = maybeDesc;
+          }
+        }
+      }
+    } else {
+      const orderedLines = extractLines(cleanedNode);
+      const firstMetaIdx = orderedLines.findIndex((l) => isMetaBoundaryLine(l));
+      const aboveMetaLines =
+        firstMetaIdx >= 0 ? orderedLines.slice(0, firstMetaIdx) : orderedLines;
+
+      const headingCandidates = cleanedNode
+        .find(
+          'h1, h2, h3, h4, h5, .card-header, .card-title, .panel-heading, .box-title, .title, strong, b',
+        )
+        .toArray();
+      for (const hEl of headingCandidates) {
+        const hLines = extractLines($(hEl));
+        const firstValid = hLines.find(
+          (l) => !isNoiseAssignmentLine(l) && /[A-Za-z0-9]/.test(l),
+        );
+        if (!firstValid) continue;
+        // Ensure heading appears before the metadata boundary block
+        const posInAll = orderedLines.findIndex(
+          (l) => l.toLowerCase() === firstValid.toLowerCase(),
+        );
+        if (firstMetaIdx >= 0 && posInAll > firstMetaIdx) continue;
+        rawTitle = firstValid;
+        break;
+      }
+
+      if (!rawTitle) {
+        rawTitle = aboveMetaLines.find((l) => !isNoiseAssignmentLine(l)) || '';
+      }
+
+      if (rawTitle) {
+        const normRaw = normalizeCompare(rawTitle);
+        const normNorm = normalizeCompare(normalizeAssignmentTitle(rawTitle));
+        const titleIdx = orderedLines.findIndex(
+          (l) => l.toLowerCase() === rawTitle.toLowerCase(),
+        );
+        const startIdx = titleIdx >= 0 ? titleIdx + 1 : 0;
+        // Hard metadata stop-boundary: never scan past Assign Dt / Faculty Name / Marks / Days To Go
+        for (let i = startIdx; i < orderedLines.length; i++) {
+          const line = orderedLines[i];
+          if (isMetaBoundaryLine(line)) break;
+          if (!isBadDescription(line, normNorm, normRaw)) {
+            rawDescription = line;
+            break;
+          }
+        }
+      }
+    }
+
+    const title = normalizeAssignmentTitle(rawTitle);
+    if (!title || assignChromeTitleRe.test(title)) return;
+
+    const normTitleKey = normalizeCompare(title);
+    const normRawTitleKey = normalizeCompare(rawTitle);
+    const formattedDesc = rawDescription ? formatAssignmentDescription(rawDescription) : '';
+    const description =
+      formattedDesc && !isBadDescription(formattedDesc, normTitleKey, normRawTitleKey)
+        ? formattedDesc
+        : undefined;
+
+    const assignedDate = dates[0] || '';
+    const dueDate = dates[1] || dates[0] || '';
+    const dedupKey = `${subjectShort.trim().toLowerCase()}|${normTitleKey}|${assignedDate.toLowerCase()}|${dueDate.toLowerCase()}`;
+    if (seenAssignmentKeys.has(dedupKey)) return;
+    seenAssignmentKeys.add(dedupKey);
+
+    const submitted =
+      /\bsubmitted\b/i.test(rawText) && !/\bnot\s*submitted\b/i.test(rawText)
+        ? true
+        : /\b(evaluated|checked)\b/i.test(rawText) ||
+          (/\b(done|completed)\b/i.test(rawText) && !/\bnot\s*(?:done|completed)\b/i.test(rawText));
 
     // Strip date substrings and countdown phrases so DD/MM/YYYY and "0 Days To Go" never leak into marks
     const textWithoutDates = stripDatesAndCountdowns(rawText);
@@ -1794,13 +1977,39 @@ export function parseSubjectDetailsPage(
       title,
       ...(description ? { description } : {}),
       ...(faculty ? { faculty } : {}),
-      assignedDate: dates[0] || '',
-      dueDate: dates[1] || dates[0] || '',
+      assignedDate,
+      dueDate,
       status: submitted ? 'Submitted' : 'Pending',
       ...(marks ? { marks } : {}),
       downloadUrl: safePortalHref(link, 'https://student.cgc.ac.in/AcademicDash/StudentUI/'),
     });
-  });
+  };
+
+  // Phase 1: Card-style assignment containers (skip nested wrapper containers containing child cards)
+  const cardSelector = '#assign .card, #assign .well, #assign .panel, #assign .box';
+  const rawCards = $(cardSelector)
+    .toArray()
+    .filter((el) => {
+      const elNode = $(el);
+      if (isExcludedAssignNode(elNode)) return false;
+      const hasNestedCard = elNode.find('.card, .well, .panel, .box').length > 0;
+      return !hasNestedCard;
+    });
+  rawCards.forEach((el, idx) => parseAssignCandidate(el, idx, false));
+
+  // Phase 2: Only fall back to table rows if no card-style assignments passed the fingerprint gate
+  if (assignments.length === 0) {
+    const rowNodes = ($('#assign tbody tr').length ? $('#assign tbody tr') : $('#assign tr'))
+      .toArray()
+      .filter((el) => {
+        const elNode = $(el);
+        if (isExcludedAssignNode(elNode)) return false;
+        if (elNode.find('th').length > 0) return false;
+        if (elNode.closest('.card, .well, .panel, .box').length > 0) return false;
+        return true;
+      });
+    rowNodes.forEach((el, idx) => parseAssignCandidate(el, idx, true));
+  }
 
   // 3. Syllabus tab (#syllabus)
   $('#syllabus tr, #syllabus .well, #syllabus li').each((idx, el) => {

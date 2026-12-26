@@ -388,10 +388,36 @@ export function AcademicPanel({ snapshot }: { snapshot: PortalSnapshot }) {
   const renderAssignmentCard = (asg: AssignmentItem) => {
     const done = asg.status === 'Submitted';
     const resolvedFaculty = resolveFaculty(asg.subjectShort, undefined, asg.faculty);
+    const normalizeDescCompare = (raw: string): string =>
+      raw
+        .trim()
+        .toLowerCase()
+        .replace(/\b(?:dr|mr|ms|mrs|prof|er)\.?\s+/g, '')
+        .replace(/[-_–—]+/g, ' ')
+        .replace(/[^a-z0-9\s]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const trimmedDesc = (asg.description ?? '').trim();
+    const normDesc = trimmedDesc ? normalizeDescCompare(trimmedDesc) : '';
+    const normTitle = normalizeDescCompare(asg.title);
+    const normResolvedFac = resolvedFaculty ? normalizeDescCompare(resolvedFaculty) : '';
+    const normAsgFac = asg.faculty ? normalizeDescCompare(asg.faculty) : '';
+    const matchesFaculty = (target: string): boolean => {
+      if (!target) return false;
+      if (normDesc === target) return true;
+      return (
+        normDesc.length >= 5 &&
+        target.length >= 5 &&
+        (normDesc.includes(target) || target.includes(normDesc))
+      );
+    };
     const hasDistinctDesc = Boolean(
-      asg.description &&
-        !/^\d+(?:\.\d+)?$/.test(asg.description.trim()) &&
-        asg.description.trim().toLowerCase() !== asg.title.trim().toLowerCase(),
+      trimmedDesc &&
+        /[A-Za-z]/.test(trimmedDesc) &&
+        normDesc !== normTitle &&
+        !/^(?:dr|mr|ms|mrs|prof|er)\.?\s+[a-z]+(?:\s+[a-z]+){0,3}$/i.test(trimmedDesc) &&
+        !matchesFaculty(normResolvedFac) &&
+        !matchesFaculty(normAsgFac),
     );
     return (
       <div

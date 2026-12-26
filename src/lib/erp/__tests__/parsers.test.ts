@@ -367,8 +367,12 @@ describe('ERP HTML & JSON parsers (synthetic zero-PII fixtures)', () => {
     expect(byShort.get('CCP')?.semester).toBe('Sem 2');
   });
 
-  it('parseSubjectDetailsPage extracts headings, descriptions, faculty, and ungraded/graded marks without countdown noise', () => {
-    const html = `
+  it('parseSubjectDetailsPage handles all 5 #assign cases cleanly (no phantom cards, no faculty bleed, accurate marks)', () => {
+    // Case A (CPS/ADSA): Heading + subheading + 0 Days To Go + blank Marks + Total Marks : 20 + Submitted
+    // Case B (FAI): Duplicate A-1 subheading + split-tag Faculty Name -> description must be undefined
+    // Case C (DS graded): Total Marks : 20 + Obt : 18 -> 18/20
+    // Case D (Phantom modal/form inside #assign): Remarks * / Semester / Subject with controls -> ignored
+    const htmlCards = `
       <div id="assign">
         <div class="card">
           <div class="card-header">ASSIGNMENT 1</div>
@@ -381,9 +385,19 @@ describe('ERP HTML & JSON parsers (synthetic zero-PII fixtures)', () => {
           <div>Days To Go</div>
           <div>Total Marks : 20</div>
           <div>Obt :</div>
-          <span class="badge">Not Submitted</span>
+          <span class="badge">Submitted</span>
         </div>
         <div class="well">
+          <h4>A-1</h4>
+          <p>A-1</p>
+          <div>Assign Dt.: 05/10/2026</div>
+          <div>Submission Dt.: 12/10/2026</div>
+          <div><span>Faculty Name.</span><span>DR. SALONI MANHAS</span></div>
+          <div>Total Marks : 10</div>
+          <div>Obt :</div>
+          <span class="badge">Not Submitted</span>
+        </div>
+        <div class="card">
           <h4>Design a Smart Logistics and Delivery Management System</h4>
           <p>Represent the road network using adjacency list/matrix</p>
           <div>Assign Dt.: 10/10/2026</div>
@@ -393,39 +407,98 @@ describe('ERP HTML & JSON parsers (synthetic zero-PII fixtures)', () => {
           <div>Obt : 18</div>
           <span class="badge">Submitted</span>
         </div>
-        <table>
-          <tr><th>Title</th><th>Details</th><th>Marks</th><th>Status</th></tr>
-          <tr>
-            <td>EXPERIMENT 1</td>
-            <td>IOT AND SQL BASICS</td>
-            <td>0/16</td>
-            <td>Pending</td>
-          </tr>
-        </table>
+        <div class="modal">
+          <div class="modal-dialog">
+            <div class="modal-content">
+              <div class="card">
+                <h4>Remarks</h4>
+                <p>*</p>
+                <textarea name="remarks"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="well">
+          <h4>Semester</h4>
+          <p>Subject</p>
+          <select name="sem"><option>Sem 2</option></select>
+        </div>
       </div>
     `;
-    const parsed = parseSubjectDetailsPage(html, 'ADSA');
-    expect(parsed.assignments).toHaveLength(3);
+    const parsedCards = parseSubjectDetailsPage(htmlCards, 'ADSA');
+    expect(parsedCards.assignments).toHaveLength(3);
 
-    expect(parsed.assignments[0]).toMatchObject({
+    expect(parsedCards.assignments[0]).toMatchObject({
       title: 'Assignment 1',
       description: 'Unit 1 and Unit 2',
       faculty: 'Dr. Harmeet Kaur',
       marks: '—/20',
+      status: 'Submitted',
+    });
+    expect(parsedCards.assignments[1]).toMatchObject({
+      title: 'A-1',
+      faculty: 'Dr. Saloni Manhas',
+      marks: '—/10',
       status: 'Pending',
     });
-    expect(parsed.assignments[1]).toMatchObject({
+    expect(parsedCards.assignments[1].description).toBeUndefined();
+    expect(parsedCards.assignments[2]).toMatchObject({
       title: 'Design a Smart Logistics and Delivery Management System',
       description: 'Represent the road network using adjacency list/matrix',
       faculty: 'Dr. Ada Lovelace',
       marks: '18/20',
       status: 'Submitted',
     });
-    expect(parsed.assignments[2]).toMatchObject({
+
+    // Split-tag / same-node FAI duplicate A-2 + table row fallback test
+    const htmlTable = `
+      <div id="assign">
+        <table>
+          <thead><tr><th>Sr.No</th><th>Title</th><th>Details</th><th>Date</th><th>Marks</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>EXPERIMENT-1</td>
+              <td>IOT AND SQL BASICS</td>
+              <td>14/10/2026</td>
+              <td>0/16</td>
+              <td>Pending</td>
+            </tr>
+            <tr>
+              <td>Remarks</td>
+              <td>*</td>
+              <td><input type="text" /></td>
+              <td></td>
+              <td></td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+    const parsedTable = parseSubjectDetailsPage(htmlTable, 'IOT');
+    expect(parsedTable.assignments).toHaveLength(1);
+    expect(parsedTable.assignments[0]).toMatchObject({
       title: 'Experiment 1',
       description: 'IoT and SQL Basics',
       marks: '0/16',
       status: 'Pending',
     });
+
+    // Case E: Empty Sem 2 subject with only filter/upload forms -> 0 assignments
+    const htmlEmpty = `
+      <div id="assign">
+        <div class="panel">
+          <h4>Semester</h4>
+          <p>Subject</p>
+          <select name="ddlSem"><option>Sem 2</option></select>
+        </div>
+        <table>
+          <tr><td>Remarks</td><td>*</td></tr>
+          <tr><td>Upload</td><td><input type="file" /></td></tr>
+        </table>
+      </div>
+    `;
+    expect(parseSubjectDetailsPage(htmlEmpty, 'OT').assignments).toEqual([]);
   });
 });
