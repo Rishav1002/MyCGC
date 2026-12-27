@@ -24,17 +24,27 @@ const syne = Syne({
   variable: '--font-syne',
 });
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://my-cgc.vercel.app';
+
 export const metadata: Metadata = {
-  title: 'My CGC - Today',
-  description: 'A faster and cleaner UI built on top of the CGC ERP Portal.',
+  metadataBase: new URL(SITE_URL),
+  title: 'My CGC',
+  openGraph: {
+    title: 'My CGC',
+    siteName: 'My CGC',
+    type: 'website',
+    url: '/',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'My CGC',
+  },
   icons: {
     icon: [
-      { url: '/icon.svg?v=2', type: 'image/svg+xml' },
-      { url: '/icon-192.png?v=2', type: 'image/png', sizes: '192x192' },
-      { url: '/icon-512.png?v=2', type: 'image/png', sizes: '512x512' },
-      { url: '/favicon.ico?v=2', sizes: 'any' },
+      { url: '/icon.svg?v=3', type: 'image/svg+xml' },
+      { url: '/favicon.ico?v=3', sizes: 'any' },
     ],
-    shortcut: ['/favicon.ico?v=2'],
+    shortcut: ['/favicon.ico?v=3'],
     apple: [{ url: '/apple-touch-icon.png?v=2', sizes: '1024x1024', type: 'image/png' }],
   },
   appleWebApp: {

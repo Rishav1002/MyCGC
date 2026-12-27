@@ -2,7 +2,16 @@ import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
   title: 'My CGC - Sign In',
-  description: 'A faster and cleaner UI built on top of the CGC ERP Portal.',
+  openGraph: {
+    title: 'My CGC',
+    siteName: 'My CGC',
+    type: 'website',
+    url: '/',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'My CGC',
+  },
 };
 
 export default function LoginLayout({ children }: { children: React.ReactNode }) {

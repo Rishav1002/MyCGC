@@ -16,6 +16,15 @@ interface ResultsPanelProps {
   animateKey?: number | string;
 }
 
+function formatExamLabel(raw: string): string {
+  const trimmed = raw.trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  if (/^(?:final\s*exam|end[\s-]*sem|final)$/i.test(trimmed)) return 'End-Sem';
+  const mstMatch = trimmed.match(/^mst[\s-]*(\d+)$/i);
+  if (mstMatch) return `MST-${mstMatch[1]}`;
+  return trimmed;
+}
+
 export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
   const allResultGroups = useMemo<ExamResultGroup[]>(() => {
     const byKey = new Map<string, ExamResultGroup>();
@@ -139,7 +148,6 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
 
   const [selectedExamType, setSelectedExamType] = useState<string>('');
   const [resultsMode, setResultsMode] = useState<'internal' | 'final'>('internal');
-  const [finalSelectedSem, setFinalSelectedSem] = useState<string>('all');
 
   const effectiveExamType =
     selectedExamType && examTypesForSem.includes(selectedExamType)
@@ -183,58 +191,123 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
     return { obtained, total, pct, passCount };
   }, [activeResultGroup]);
 
-  const visibleFinalResults = useMemo(() => {
-    if (finalSelectedSem === 'all') return allFinalResults;
-    return allFinalResults.filter(
-      (r) => r.semester.toLowerCase() === finalSelectedSem.toLowerCase(),
-    );
-  }, [allFinalResults, finalSelectedSem]);
-
   const finalSpiOnlyEntries = useMemo(() => {
     const hasSubjectResult = new Set(
       allFinalResults.map((r) => r.semester.toLowerCase()),
     );
     return sortedSpiCpiHistory.filter((item) => {
       const norm = normalizeSemesterLabel(item.semester) || item.semester;
-      const matchesScope =
-        finalSelectedSem === 'all' ||
-        norm.toLowerCase() === finalSelectedSem.toLowerCase();
-      return matchesScope && !hasSubjectResult.has(norm.toLowerCase());
+      return !hasSubjectResult.has(norm.toLowerCase());
     });
-  }, [allFinalResults, sortedSpiCpiHistory, finalSelectedSem]);
+  }, [allFinalResults, sortedSpiCpiHistory]);
 
   const latestCpi =
     sortedSpiCpiHistory.length > 0
       ? sortedSpiCpiHistory[sortedSpiCpiHistory.length - 1].cpi.toFixed(2)
       : null;
 
+  const handleSelectSemester = (sem: string) => {
+    setSelectedSem(sem);
+    setResultsMode('internal');
+    const types = allResultGroups
+      .filter((r) => r.semester.toLowerCase() === sem.toLowerCase())
+      .map((r) => r.examType);
+    setSelectedExamType(types.length > 0 ? types[types.length - 1] : '');
+  };
+
   return (
     <div className="space-y-4">
-      <div className="spine-card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="spine-segment">
-          <button
-            type="button"
-            onClick={() => setResultsMode('internal')}
-            className={`spine-seg-btn ${resultsMode === 'internal' ? 'active' : ''}`}
+      {/* Option A3 Unified Control Card */}
+      <div className="spine-card p-3 sm:p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div
+            data-no-tab-swipe
+            className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] p-[3px]"
           >
-            Mid-Sem (MST)
-          </button>
-          <button
-            type="button"
-            onClick={() => setResultsMode('final')}
-            className={`spine-seg-btn ${resultsMode === 'final' ? 'active' : ''}`}
-          >
-            Final Result
-          </button>
+            <div className="relative inline-flex items-center">
+              <select
+                value={selectedSem}
+                onFocus={() => setResultsMode('internal')}
+                onChange={(e) => handleSelectSemester(e.target.value)}
+                aria-label="Select semester"
+                className={`h-8 w-auto rounded-full pl-3 pr-7 text-xs font-bold appearance-none cursor-pointer transition-colors tnum focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 ${
+                  resultsMode === 'internal'
+                    ? 'bg-[var(--brand-spine)] text-white dark:text-[#101218]'
+                    : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-ink)]'
+                }`}
+              >
+                {semesters.map((sem) => (
+                  <option
+                    key={sem}
+                    value={sem}
+                    className="bg-[var(--bg-paper-solid)] text-[var(--text-ink)]"
+                  >
+                    {sem}
+                  </option>
+                ))}
+              </select>
+              <ChevronsUpDown
+                className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${
+                  resultsMode === 'internal'
+                    ? 'text-white/90 dark:text-[#101218]/80'
+                    : 'text-[var(--text-mute)]'
+                }`}
+                aria-hidden="true"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setResultsMode('final')}
+              className={`h-8 px-3 rounded-full text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                resultsMode === 'final'
+                  ? 'bg-[var(--brand-spine)] text-white dark:text-[#101218] font-bold'
+                  : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-ink)] font-semibold'
+              }`}
+            >
+              Final Result
+            </button>
+          </div>
+
+          {resultsMode === 'internal' ? (
+            activeResultGroup && (
+              <span className="text-[11px] font-semibold text-[var(--text-mute)] tnum shrink-0">
+                {activeResultGroup.subjects.length}{' '}
+                {activeResultGroup.subjects.length === 1 ? 'subject' : 'subjects'}
+              </span>
+            )
+          ) : (
+            <span className="text-[11px] font-semibold text-[var(--text-mute)] tnum shrink-0">
+              {latestCpi ? `CGPA ${latestCpi}` : 'All Sems'}
+            </span>
+          )}
         </div>
 
-        {latestCpi && (
-          <div className="flex items-center gap-2 text-xs tnum">
-            <TrendingUp className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
-            <span className="text-[var(--text-mute)]">Current CGPA:</span>
-            <span className="font-display font-extrabold text-[var(--text-ink)]">
-              {latestCpi}
-            </span>
+        {resultsMode === 'internal' && examTypesForSem.length > 0 && (
+          <div className="pt-2.5 border-t border-[var(--border-rule)] flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--text-mute)]">Exam</span>
+            <div className="relative inline-flex items-center" data-no-tab-swipe>
+              <select
+                value={effectiveExamType}
+                onChange={(e) => setSelectedExamType(e.target.value)}
+                aria-label="Select exam type"
+                className="h-8 w-auto rounded-full bg-[var(--bg-inset)] border border-[var(--border-strong)] pl-3 pr-7 text-xs font-bold text-[var(--text-ink)] appearance-none cursor-pointer transition-colors hover:border-[var(--brand-spine)]/60 focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 focus:border-[#F08A38]"
+              >
+                {examTypesForSem.map((et) => (
+                  <option
+                    key={et}
+                    value={et}
+                    className="bg-[var(--bg-paper-solid)] text-[var(--text-ink)]"
+                  >
+                    {formatExamLabel(et)}
+                  </option>
+                ))}
+              </select>
+              <ChevronsUpDown
+                className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-mute)]"
+                aria-hidden="true"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -265,8 +338,9 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
                 <button
                   key={norm}
                   type="button"
-                  onClick={() => setSelectedSem(norm)}
+                  onClick={() => handleSelectSemester(norm)}
                   className={`text-left spine-inset border p-3 space-y-1 transition-colors ${
+                    resultsMode === 'internal' &&
                     selectedSem.toLowerCase() === norm.toLowerCase()
                       ? 'border-[var(--brand-spine)]/60'
                       : 'border-[var(--border-subtle)] hover:border-[var(--border-rule)]'
@@ -306,45 +380,19 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
 
       {resultsMode === 'final' ? (
         <div className="space-y-4">
-          <div className="spine-card p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative min-w-[148px]">
-              <select
-                value={finalSelectedSem}
-                onChange={(e) => setFinalSelectedSem(e.target.value)}
-                aria-label="Filter final results by semester"
-                className="rounded-full h-10 w-full appearance-none bg-[var(--bg-inset)] border border-[var(--border-rule)] pl-4 pr-9 text-xs font-semibold text-[var(--text-ink)] tnum cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 focus:border-[#F08A38]"
-              >
-                <option value="all">All Semesters</option>
-                {semesters.map((sem) => (
-                  <option key={sem} value={sem}>
-                    {sem}
-                  </option>
-                ))}
-              </select>
-              <ChevronsUpDown
-                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-mute)]"
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-
-          {visibleFinalResults.length === 0 && finalSpiOnlyEntries.length === 0 ? (
+          {allFinalResults.length === 0 && finalSpiOnlyEntries.length === 0 ? (
             <div className="spine-card p-8 text-center space-y-2">
               <Award className="mx-auto h-7 w-7 text-[var(--text-mute)]" />
               <div className="text-sm font-bold text-[var(--text-ink)]">
-                {finalSelectedSem !== 'all'
-                  ? `No final result published for ${finalSelectedSem} yet.`
-                  : 'No Provisional Final Result Published Yet'}
+                No Provisional Final Result Published Yet
               </div>
-              {finalSelectedSem === 'all' && (
-                <p className="text-xs text-[var(--text-mute)]">
-                  Run a Full Sync to fetch all Semester Results.
-                </p>
-              )}
+              <p className="text-xs text-[var(--text-mute)]">
+                Run a Full Sync to fetch all Semester Results.
+              </p>
             </div>
           ) : (
             <>
-              {visibleFinalResults.map((res, rIdx) => (
+              {allFinalResults.map((res, rIdx) => (
                 <div key={`${res.semester}-${rIdx}`} className="spine-card p-4 sm:p-5 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-rule)]">
                     <div>
@@ -356,6 +404,23 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
                       )}
                     </div>
                     <div className="flex items-center gap-2 tnum">
+                      {res.status && (
+                        <span
+                          className="rounded-full px-2.5 py-1 text-[11px] font-bold"
+                          style={{
+                            color:
+                              /fail|reappear|ab/i.test(res.status)
+                                ? 'var(--status-risk)'
+                                : 'var(--status-safe)',
+                            backgroundColor:
+                              /fail|reappear|ab/i.test(res.status)
+                                ? 'var(--status-risk-bg)'
+                                : 'var(--status-safe-bg)',
+                          }}
+                        >
+                          {res.status}
+                        </span>
+                      )}
                       {res.sgpa && (
                         <span className="rounded-full px-3 py-1 text-xs font-bold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
                           SGPA {res.sgpa}
@@ -442,56 +507,11 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
         </div>
       ) : (
         <>
-          <div className="spine-card p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative min-w-[128px]">
-              <select
-                value={selectedSem}
-                onChange={(e) => {
-                  const sem = e.target.value;
-                  setSelectedSem(sem);
-                  const types = allResultGroups
-                    .filter((r) => r.semester.toLowerCase() === sem.toLowerCase())
-                    .map((r) => r.examType);
-                  setSelectedExamType(types.length > 0 ? types[types.length - 1] : '');
-                }}
-                aria-label="Select semester"
-                className="rounded-full h-10 w-full appearance-none bg-[var(--bg-inset)] border border-[var(--border-rule)] pl-4 pr-9 text-xs font-semibold text-[var(--text-ink)] tnum cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 focus:border-[#F08A38]"
-              >
-                {semesters.map((sem) => (
-                  <option key={sem} value={sem}>
-                    {sem}
-                  </option>
-                ))}
-              </select>
-              <ChevronsUpDown
-                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-mute)]"
-                aria-hidden="true"
-              />
-            </div>
-
-            {examTypesForSem.length > 0 && (
-              <div className="spine-segment">
-                {examTypesForSem.map((et) => (
-                  <button
-                    key={et}
-                    type="button"
-                    onClick={() => setSelectedExamType(et)}
-                    className={`spine-seg-btn ${
-                      activeResultGroup?.examType === et ? 'active' : ''
-                    }`}
-                  >
-                    {et}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
           {!activeResultGroup ? (
             <div className="spine-card p-8 text-center space-y-2">
               <Award className="mx-auto h-7 w-7 text-[var(--text-mute)]" />
               <div className="text-sm font-bold text-[var(--text-ink)]">
-                No mid-sem results published for {selectedSem} yet.
+                No exam results published for {selectedSem} yet.
               </div>
             </div>
           ) : (
