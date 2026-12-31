@@ -301,7 +301,11 @@ export function AttendanceView({
                 fullHistorySynced || simTotals.active ? (
                   <>
                     Safe to miss{' '}
-                    <CountUp value={overallStats.safeToSkip} replayKey={animateKey} />{' '}
+                    <CountUp
+                      value={overallStats.safeToSkip}
+                      replayKey={animateKey}
+                      className="text-[var(--brand-spine)] font-extrabold"
+                    />{' '}
                     {overallStats.safeToSkip === 1 ? 'lecture' : 'lectures'}
                   </>
                 ) : (
@@ -309,11 +313,22 @@ export function AttendanceView({
                 )
               ) : fullHistorySynced || simTotals.active ? (
                 goalPct >= 100 ? (
-                  `${Math.max(0, effectiveTotal - effectivePresent)} missed`
+                  <>
+                    <CountUp
+                      value={Math.max(0, effectiveTotal - effectivePresent)}
+                      replayKey={animateKey}
+                      className="text-[var(--brand-spine)] font-extrabold"
+                    />{' '}
+                    missed
+                  </>
                 ) : (
                   <>
                     Attend next{' '}
-                    <CountUp value={overallStats.mustAttend} replayKey={animateKey} />{' '}
+                    <CountUp
+                      value={overallStats.mustAttend}
+                      replayKey={animateKey}
+                      className="text-[var(--brand-spine)] font-extrabold"
+                    />{' '}
                     {overallStats.mustAttend === 1 ? 'lecture' : 'lectures'}
                   </>
                 )

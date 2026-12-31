@@ -61,18 +61,25 @@ export interface HubViewProps {
   animateKey?: number | string;
 }
 
-const HUB_MODULES = [
+const CAMPUS_MODULES = [
   { id: 'marks' as NavPage, title: NAV_PAGE_META.marks.label, icon: NAV_PAGE_META.marks.icon },
   { id: 'datesheet' as NavPage, title: NAV_PAGE_META.datesheet.label, icon: NAV_PAGE_META.datesheet.icon },
   { id: 'fees' as NavPage, title: NAV_PAGE_META.fees.label, icon: NAV_PAGE_META.fees.icon },
   { id: 'academic' as NavPage, title: NAV_PAGE_META.academic.label, icon: NAV_PAGE_META.academic.icon },
   { id: 'events' as NavPage, title: NAV_PAGE_META.events.label, icon: NAV_PAGE_META.events.icon },
-  { id: 'settings' as NavPage, title: NAV_PAGE_META.settings.label, icon: NAV_PAGE_META.settings.icon },
 ] as const;
+
+const SETTINGS_MODULE = {
+  id: 'settings' as NavPage,
+  title: NAV_PAGE_META.settings.label,
+  icon: NAV_PAGE_META.settings.icon,
+} as const;
+
+const DESKTOP_HUB_MODULES = [...CAMPUS_MODULES, SETTINGS_MODULE] as const;
 
 /**
  * More Hub & Secondary Modules:
- * - "more": Sync with ERP card + balanced 2-2-2 modules grid
+ * - "more": Sync with ERP card + M3 grouped Campus & Settings cards on mobile (< lg), 2-col grid on desktop
  * - Sub-panels lazy-loaded via next/dynamic for smaller initial bundle
  */
 export function HubView({
@@ -118,20 +125,18 @@ export function HubView({
   return (
     <div className="space-y-5">
       {section === 'more' && (
-        <div className="space-y-5">
-          <section className="glass-dark-card p-4 sm:p-5 space-y-3.5 overflow-visible">
+        <div className="flex flex-col gap-3 min-h-[calc(100svh-12rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] lg:min-h-0 lg:block lg:space-y-5">
+          <section className="glass-dark-card p-4 sm:p-5 space-y-3.5 overflow-visible shrink-0">
             <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="font-display text-[15px] font-extrabold text-white tracking-tight leading-tight">
-                    Sync with ERP
-                  </h2>
-                  {snapshot.identity.studentId && (
-                    <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold tnum bg-white/10 border border-white/15 text-white/90 shrink-0">
-                      ID: {snapshot.identity.studentId}
-                    </span>
-                  )}
-                </div>
+              <div className="flex flex-col items-start gap-1.5 min-w-0 flex-1">
+                <h2 className="font-display text-[15px] font-extrabold text-white tracking-tight leading-tight">
+                  Sync with ERP
+                </h2>
+                {snapshot.identity.studentId && (
+                  <span className="inline-flex items-center rounded-full bg-white/[0.08] border border-white/[0.12] px-2.5 py-0.5 text-[11px] font-semibold text-slate-300 tnum">
+                    ID · {snapshot.identity.studentId}
+                  </span>
+                )}
               </div>
 
               <div className="shrink-0">
@@ -164,13 +169,68 @@ export function HubView({
             </div>
           </section>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {HUB_MODULES.map(({ id, title, icon: Icon }) => (
+          {/* Mobile (< lg): M3 grouped Campus card + dedicated Settings card (static 100svh fit) */}
+          <div className="lg:hidden flex-1 flex flex-col gap-3">
+            <div className="rounded-[22px] border border-[var(--border-rule)] bg-[var(--bg-paper)] divide-y divide-[var(--border-subtle)] overflow-hidden flex-1 flex flex-col">
+              {CAMPUS_MODULES.map(({ id, title, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onSelectSection(id)}
+                  className="flex-1 min-h-[54px] w-full px-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-inset)]/60 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="h-9 w-9 rounded-xl shrink-0 flex items-center justify-center"
+                      style={{
+                        backgroundColor: 'var(--bg-inset)',
+                        color: 'var(--brand-spine)',
+                      }}
+                    >
+                      <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                    </div>
+                    <div className="text-[13.5px] font-bold text-[var(--text-ink)] truncate">
+                      {title}
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-mute)]" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+
+            <div className="shrink-0 rounded-[22px] border border-[var(--border-rule)] bg-[var(--bg-paper)] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => onSelectSection(SETTINGS_MODULE.id)}
+                className="h-[68px] w-full px-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-inset)]/60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="h-9 w-9 rounded-xl shrink-0 flex items-center justify-center"
+                    style={{
+                      backgroundColor: 'var(--bg-inset)',
+                      color: 'var(--brand-spine)',
+                    }}
+                  >
+                    <SETTINGS_MODULE.icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                  </div>
+                  <div className="text-[13.5px] font-bold text-[var(--text-ink)] truncate">
+                    {SETTINGS_MODULE.title}
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-mute)]" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Desktop (lg+): Clean 2-column grid */}
+          <div className="hidden lg:grid lg:grid-cols-2 lg:gap-3.5">
+            {DESKTOP_HUB_MODULES.map(({ id, title, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => onSelectSection(id)}
-                className="spine-card p-5 flex items-center justify-between gap-3 text-left hover:border-[var(--border-strong)] transition-colors"
+                className="spine-card p-5 flex items-center justify-between gap-3 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div
@@ -180,11 +240,11 @@ export function HubView({
                       color: 'var(--brand-spine)',
                     }}
                   >
-                    <Icon className="h-5 w-5" />
+                    <Icon className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div className="text-sm font-bold text-[var(--text-ink)] truncate">{title}</div>
                 </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-mute)]" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-mute)]" aria-hidden="true" />
               </button>
             ))}
           </div>

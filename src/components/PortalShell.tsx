@@ -104,6 +104,7 @@ export function PortalShell() {
   const notifPanelRef = useRef<HTMLDivElement | null>(null);
   const userExplicitSidebarChoiceRef = useRef<boolean | null>(null);
   const activePageRef = useRef<NavPage>('today');
+  const logoutInFlightRef = useRef(false);
 
   useEffect(() => {
     activePageRef.current = activePage;
@@ -180,17 +181,23 @@ export function PortalShell() {
   }, [router]);
 
   const handleLogout = useCallback(async () => {
+    if (logoutInFlightRef.current) return;
+    logoutInFlightRef.current = true;
     if (snapshot?.mode === 'demo') {
       exitDemoMode();
       return;
     }
-    await fetch('/api/portal/logout', {
-      method: 'POST',
-      credentials: 'same-origin',
-    }).catch(() => null);
-    await clearAllLocalData();
-    setSnapshot(null);
-    router.replace('/login');
+    try {
+      await fetch('/api/portal/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+      }).catch(() => null);
+      await clearAllLocalData();
+      setSnapshot(null);
+      router.replace('/login');
+    } catch {
+      logoutInFlightRef.current = false;
+    }
   }, [exitDemoMode, router, snapshot?.mode]);
 
   useEffect(() => {

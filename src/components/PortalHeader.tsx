@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { Bell, Monitor, Moon, Sun } from 'lucide-react';
+import { Bell, Moon, Smartphone, Sun } from 'lucide-react';
 import type { ThemeMode } from '@/types/portal';
 
 interface PortalHeaderProps {
@@ -101,7 +101,7 @@ export function PortalHeader({
             className="spine-control h-10 w-10 !rounded-full flex items-center justify-center text-[var(--text-ink)]"
           >
             {theme === 'auto' ? (
-              <Monitor className="h-[18px] w-[18px]" />
+              <Smartphone className="h-[18px] w-[18px]" />
             ) : theme === 'dark' ? (
               <Moon className="h-[18px] w-[18px]" />
             ) : (

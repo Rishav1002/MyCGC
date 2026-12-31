@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   LogOut,
   Minus,
@@ -10,21 +10,22 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Sun,
 } from 'lucide-react';
 import type { PortalSnapshot, SubjectSortOrder, ThemeMode, UserSettings } from '@/types/portal';
 
-const GOAL_PRESETS = [75, 80, 85, 90];
+const GOAL_PRESETS = [75, 80, 85, 90] as const;
 
 const SORT_OPTIONS: { id: Extract<SubjectSortOrder, 'low-high' | 'high-low'>; label: string }[] = [
   { id: 'low-high', label: 'Low–High' },
   { id: 'high-low', label: 'High–Low' },
 ];
 
-const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
-  { id: 'auto', label: 'System', icon: Monitor },
-  { id: 'dark', label: 'Dark', icon: Moon },
-  { id: 'light', label: 'Light', icon: Sun },
+const THEME_OPTIONS: { id: ThemeMode; label: string }[] = [
+  { id: 'auto', label: 'System' },
+  { id: 'dark', label: 'Dark' },
+  { id: 'light', label: 'Light' },
 ];
 
 interface SettingsPanelProps {
@@ -51,40 +52,15 @@ export function SettingsPanel({
   onOpenPrivacy,
 }: SettingsPanelProps) {
   const [goalDraft, setGoalDraft] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+
   const customGoalInput = goalDraft ?? String(settings.attendanceGoal);
   const activeSort: 'low-high' | 'high-low' =
     settings.subjectSort === 'high-low' ? 'high-low' : 'low-high';
 
-  const [confirmLogout, setConfirmLogout] = useState(false);
-  const logoutTimerRef = useRef<number | null>(null);
-
-  const clearLogoutTimer = () => {
-    if (logoutTimerRef.current !== null) {
-      window.clearTimeout(logoutTimerRef.current);
-      logoutTimerRef.current = null;
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      clearLogoutTimer();
-    };
-  }, []);
-
-  const handleMobileLogoutClick = () => {
-    if (confirmLogout) {
-      clearLogoutTimer();
-      setConfirmLogout(false);
-      onLogout();
-      return;
-    }
-    setConfirmLogout(true);
-    clearLogoutTimer();
-    logoutTimerRef.current = window.setTimeout(() => {
-      setConfirmLogout(false);
-      logoutTimerRef.current = null;
-    }, 3500);
-  };
+  const verifyOk = Boolean(verifyMessage && /^verified/i.test(verifyMessage));
+  const verifyDemo = Boolean(verifyMessage && /^demo/i.test(verifyMessage));
+  const verifyError = Boolean(verifyMessage && !verifyOk && !verifyDemo);
 
   const setGoalPct = (val: number) => {
     const clamped = Math.min(100, Math.max(30, Math.round(val)));
@@ -92,22 +68,43 @@ export function SettingsPanel({
     onUpdateSettings({ attendanceGoal: clamped });
   };
 
+  const handleOneTapLogout = () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    onLogout();
+  };
+
+  const renderThemeIcon = (id: ThemeMode) => {
+    if (id === 'auto') {
+      return (
+        <>
+          <Smartphone className="h-3 w-3 shrink-0 lg:hidden" aria-hidden="true" />
+          <Monitor className="hidden h-3 w-3 shrink-0 lg:inline" aria-hidden="true" />
+        </>
+      );
+    }
+    if (id === 'dark') {
+      return <Moon className="h-3 w-3 shrink-0" aria-hidden="true" />;
+    }
+    return <Sun className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  };
+
   const stepperPill = (
     <div
       data-no-tab-swipe
-      className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] border border-[var(--border-subtle)] p-1 shrink-0 whitespace-nowrap"
+      className="inline-flex items-center gap-0.5 h-8 px-1 rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] shrink-0 whitespace-nowrap"
     >
       <button
         type="button"
         onClick={() => setGoalPct(settings.attendanceGoal - 1)}
         disabled={settings.attendanceGoal <= 30}
         aria-label="Decrease target percentage"
-        className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors shrink-0"
+        className="h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-paper)] disabled:opacity-35 transition-colors shrink-0 cursor-pointer"
       >
-        <Minus className="h-3.5 w-3.5" />
+        <Minus className="h-3 w-3" aria-hidden="true" />
       </button>
 
-      <label className="inline-flex items-center justify-center rounded-full bg-[var(--brand-soft)] min-w-[64px] px-3 py-1 cursor-text shrink-0 whitespace-nowrap">
+      <label className="inline-flex items-center justify-center rounded-full bg-[var(--brand-soft)] h-6 w-[46px] text-xs font-extrabold tnum cursor-text shrink-0 whitespace-nowrap">
         <input
           type="number"
           min={30}
@@ -122,7 +119,8 @@ export function SettingsPanel({
           }}
           onBlur={() => setGoalPct(Number(customGoalInput) || settings.attendanceGoal)}
           aria-label="Custom goal percentage"
-          className="goal-input w-[3.4ch] min-w-[36px] bg-transparent text-[16px] lg:text-xs tnum font-extrabold text-[var(--brand-spine)] focus:outline-none text-center"
+          style={{ width: `${Math.min(3, Math.max(2, customGoalInput.length))}ch` }}
+          className="goal-input min-w-0 bg-transparent text-[16px] lg:text-xs tnum font-extrabold text-[var(--brand-spine)] focus:outline-none text-right"
         />
         <span className="text-xs font-extrabold text-[var(--brand-spine)] shrink-0">%</span>
       </label>
@@ -132,10 +130,67 @@ export function SettingsPanel({
         onClick={() => setGoalPct(settings.attendanceGoal + 1)}
         disabled={settings.attendanceGoal >= 100}
         aria-label="Increase target percentage"
-        className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-inset)] disabled:opacity-35 transition-colors shrink-0"
+        className="h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-paper)] disabled:opacity-35 transition-colors shrink-0 cursor-pointer"
       >
-        <Plus className="h-3.5 w-3.5" />
+        <Plus className="h-3 w-3" aria-hidden="true" />
       </button>
+    </div>
+  );
+
+  const themeSegmentedPill = (
+    <div
+      data-no-tab-swipe
+      role="group"
+      aria-label="Theme mode"
+      className="inline-grid grid-cols-[78px_62px_62px] sm:grid-cols-[84px_66px_66px] h-8 p-[3px] rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] items-center shrink-0"
+    >
+      {THEME_OPTIONS.map(({ id, label }) => {
+        const active = settings.theme === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onUpdateSettings({ theme: id })}
+            className={`h-full w-full rounded-full text-[11.5px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+              active
+                ? 'bg-[var(--brand-spine)] text-white shadow-sm'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-ink)]'
+            }`}
+          >
+            {renderThemeIcon(id)}
+            <span>{label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const sortSegmentedPill = (
+    <div
+      data-no-tab-swipe
+      role="group"
+      aria-label="Subject order"
+      className="inline-grid grid-cols-2 w-[168px] h-8 p-[3px] rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] items-center shrink-0"
+    >
+      {SORT_OPTIONS.map((opt) => {
+        const active = activeSort === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onUpdateSettings({ subjectSort: opt.id })}
+            className={`h-full w-full rounded-full text-[11.5px] font-bold inline-flex items-center justify-center whitespace-nowrap transition-colors cursor-pointer ${
+              active
+                ? 'bg-[var(--brand-spine)] text-white shadow-sm'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-ink)]'
+            }`}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
     </div>
   );
 
@@ -165,31 +220,88 @@ export function SettingsPanel({
     </button>
   );
 
+  const verifyPillButton = (
+    <button
+      type="button"
+      onClick={onVerifyPortal}
+      disabled={verifyingPortal}
+      title={verifyMessage ?? undefined}
+      aria-label={verifyMessage ? `Verify session (${verifyMessage})` : 'Verify session'}
+      className={`h-8 min-w-[96px] rounded-full px-3 border text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-70 ${
+        verifyOk
+          ? 'bg-[var(--status-safe-bg)] border-[var(--status-safe)]/30 text-[var(--status-safe)]'
+          : verifyError
+            ? 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-400'
+            : 'spine-control text-[var(--text-ink)]'
+      }`}
+    >
+      {verifyOk && !verifyingPortal ? (
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      ) : (
+        <RefreshCw
+          className={`h-3.5 w-3.5 shrink-0 ${
+            verifyError ? 'text-current' : 'text-[var(--brand-spine)]'
+          } ${verifyingPortal ? 'animate-spin' : ''}`}
+          aria-hidden="true"
+        />
+      )}
+      <span>
+        {verifyingPortal
+          ? 'Checking…'
+          : verifyOk
+            ? 'Verified'
+            : verifyDemo
+              ? 'Demo'
+              : verifyError
+                ? 'Retry'
+                : 'Verify'}
+      </span>
+    </button>
+  );
+
+  const logoutPillButton = (
+    <button
+      type="button"
+      onClick={handleOneTapLogout}
+      disabled={loggingOut}
+      aria-label="Log out"
+      className="h-8 min-w-[92px] rounded-full px-3 bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-red-500/15 transition-colors cursor-pointer disabled:opacity-60"
+    >
+      <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{loggingOut ? 'Exiting…' : 'Log Out'}</span>
+    </button>
+  );
+
   const infoTileCount = (onOpenTour ? 1 : 0) + (onOpenPrivacy ? 1 : 0);
 
   return (
     <>
+      <span className="sr-only" aria-live="polite">
+        {verifyMessage ?? ''}
+      </span>
+
       {/* ============================================================
-          MOBILE LAYOUT (< 768px / md:hidden)
-          5 clean vertical blocks without nested outer wrapper card
+          MOBILE / PORTRAIT TABLET LAYOUT (< lg)
+          Fixed uniform gap stack (zero 100dvh / justify-between jitter)
           ============================================================ */}
-      <div className="md:hidden space-y-3.5">
+      <div className="lg:hidden flex flex-col gap-3">
         {/* Card 1: Attendance Target */}
-        <section className="spine-card p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        <section className="spine-card p-3.5 space-y-2.5">
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
             <div className="text-[13px] font-bold text-[var(--text-ink)]">
               Attendance Target
             </div>
             {stepperPill}
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-4 gap-2">
             {GOAL_PRESETS.map((preset) => (
               <button
                 key={preset}
                 type="button"
+                aria-pressed={settings.attendanceGoal === preset}
                 onClick={() => setGoalPct(preset)}
-                className={`h-9 rounded-full text-xs font-bold tnum border transition-colors ${
+                className={`h-8 rounded-full text-xs font-bold tnum border transition-colors cursor-pointer ${
                   settings.attendanceGoal === preset
                     ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)]'
                     : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
@@ -201,60 +313,27 @@ export function SettingsPanel({
           </div>
         </section>
 
-        {/* Card 2: Merged Preferences */}
-        <section className="spine-card p-4 space-y-3.5">
-          {/* Row 1: Theme */}
-          <div className="flex items-center justify-between gap-2">
+        {/* Card 2: Preferences */}
+        <section className="spine-card p-3.5 space-y-2.5">
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
             <span className="text-[13px] font-bold text-[var(--text-ink)] shrink-0">
               Theme
             </span>
-            <div
-              data-no-tab-swipe
-              className="spine-segment max-w-full overflow-x-auto no-scrollbar"
-            >
-              {THEME_OPTIONS.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onUpdateSettings({ theme: id })}
-                  className={`spine-seg-btn !px-2.5 !py-1.5 whitespace-nowrap inline-flex items-center gap-1 ${
-                    settings.theme === id ? 'active' : ''
-                  }`}
-                >
-                  <Icon className="h-3 w-3 shrink-0" />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
+            {themeSegmentedPill}
           </div>
 
           <div className="h-px bg-[var(--border-subtle)]" />
 
-          {/* Row 2: Subject order */}
-          <div className="flex items-center justify-between gap-2">
+          <div className="min-h-[36px] flex items-center justify-between gap-2">
             <span className="text-[13px] font-bold text-[var(--text-ink)] shrink-0">
               Subject order
             </span>
-            <div data-no-tab-swipe className="spine-segment">
-              {SORT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdateSettings({ subjectSort: opt.id })}
-                  className={`spine-seg-btn !px-3 !py-1.5 whitespace-nowrap ${
-                    activeSort === opt.id ? 'active' : ''
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            {sortSegmentedPill}
           </div>
 
           <div className="h-px bg-[var(--border-subtle)]" />
 
-          {/* Row 3: Today alerts */}
-          <div className="flex items-center justify-between gap-3">
+          <div className="min-h-[36px] flex items-center justify-between gap-3">
             <span className="text-[13px] font-bold text-[var(--text-ink)]">
               Today alerts
             </span>
@@ -265,8 +344,7 @@ export function SettingsPanel({
 
           <div className="h-px bg-[var(--border-subtle)]" />
 
-          {/* Row 4: Auto-sync on open */}
-          <div className="flex items-center justify-between gap-3">
+          <div className="min-h-[36px] flex items-center justify-between gap-3">
             <span className="text-[13px] font-bold text-[var(--text-ink)]">
               Auto-sync on open
             </span>
@@ -281,38 +359,22 @@ export function SettingsPanel({
           </div>
         </section>
 
-        {/* Card 3: Verify Session */}
-        <section className="spine-card p-4 space-y-3.5">
-          {/* Verify Session */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="text-[13px] font-bold text-[var(--text-ink)]">
-                Verify Session
-              </div>
-              {verifyMessage && (
-                <div
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold tnum"
-                  style={{ color: 'var(--status-safe)' }}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{verifyMessage}</span>
-                </div>
-              )}
-            </div>
+        {/* Card 3: Combined Session / Account (P1 — One-tap Log Out) */}
+        <section className="spine-card p-3.5 space-y-2.5">
+          <div className="min-h-[36px] flex items-center justify-between gap-3">
+            <span className="text-[13px] font-bold text-[var(--text-ink)]">
+              Verify Session
+            </span>
+            {verifyPillButton}
+          </div>
 
-            <button
-              type="button"
-              onClick={onVerifyPortal}
-              disabled={verifyingPortal}
-              className="spine-control !rounded-full shrink-0 h-9 px-3.5 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-[var(--brand-spine)] ${
-                  verifyingPortal ? 'animate-spin' : ''
-                }`}
-              />
-              <span>{verifyingPortal ? 'Verifying…' : 'Verify'}</span>
-            </button>
+          <div className="h-px bg-[var(--border-subtle)]" />
+
+          <div className="min-h-[36px] flex items-center justify-between gap-3">
+            <span className="text-[13px] font-bold text-[var(--text-secondary)]">
+              Account
+            </span>
+            {logoutPillButton}
           </div>
         </section>
 
@@ -323,7 +385,7 @@ export function SettingsPanel({
               <button
                 type="button"
                 onClick={onOpenTour}
-                className={`spine-card p-3.5 flex items-center gap-2.5 text-left hover:border-[var(--border-strong)] transition-colors ${
+                className={`spine-card p-3.5 flex items-center gap-2.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer ${
                   infoTileCount === 1 ? 'col-span-2' : ''
                 }`}
               >
@@ -339,7 +401,7 @@ export function SettingsPanel({
               <button
                 type="button"
                 onClick={onOpenPrivacy}
-                className={`spine-card p-3.5 flex items-center gap-2.5 text-left hover:border-[var(--border-strong)] transition-colors ${
+                className={`spine-card p-3.5 flex items-center gap-2.5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer ${
                   infoTileCount === 1 ? 'col-span-2' : ''
                 }`}
               >
@@ -353,42 +415,26 @@ export function SettingsPanel({
             )}
           </div>
         )}
-
-        {/* Footer: Full-Width 2-Tap Log Out */}
-        <div className="pt-0.5">
-          <button
-            type="button"
-            onClick={handleMobileLogoutClick}
-            className="w-full h-11 rounded-full border text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
-            style={{
-              color: 'var(--status-risk)',
-              backgroundColor: 'var(--status-risk-bg)',
-              borderColor: confirmLogout ? 'var(--status-risk)' : 'var(--border-rule)',
-            }}
-          >
-            <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{confirmLogout ? 'Tap again to confirm Log out' : 'Log out'}</span>
-          </button>
-        </div>
       </div>
 
       {/* ============================================================
-          DESKTOP LAYOUT (>= 768px / hidden md:block)
-          Existing 2-column grid & Keyboard Shortcuts intact
+          DESKTOP LAYOUT (lg+)
+          2-column grid, fixed non-shifting pills, unified Session / Account
           ============================================================ */}
-      <div className="hidden md:block spine-card p-5 sm:p-6 space-y-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="spine-inset p-4 sm:p-5 border border-[var(--border-rule)] md:col-span-2">
-            <div className="flex flex-row items-center justify-between gap-3">
+      <div className="hidden lg:block spine-card p-5 sm:p-6 space-y-5">
+        <div className="grid grid-cols-2 gap-3.5">
+          <div className="spine-inset p-3.5 border border-[var(--border-rule)] col-span-2">
+            <div className="min-h-[36px] flex flex-row items-center justify-between gap-3">
               <div className="text-sm font-bold text-[var(--text-ink)]">Attendance Target</div>
               <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5 w-[216px]">
                   {GOAL_PRESETS.map((preset) => (
                     <button
                       key={preset}
                       type="button"
+                      aria-pressed={settings.attendanceGoal === preset}
                       onClick={() => setGoalPct(preset)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-bold tnum border transition-colors ${
+                      className={`h-8 rounded-full text-xs font-bold tnum border transition-colors cursor-pointer ${
                         settings.attendanceGoal === preset
                           ? 'bg-[var(--brand-spine)] text-white border-[var(--brand-spine)]'
                           : 'bg-[var(--bg-paper)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
@@ -403,95 +449,36 @@ export function SettingsPanel({
             </div>
           </div>
 
-          <div className="spine-inset p-4 border border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-3">
+          <div className="spine-inset p-3.5 border border-[var(--border-rule)] min-h-[36px] flex items-center justify-between gap-3">
             <div className="text-sm font-bold text-[var(--text-ink)]">Theme</div>
-            <div
-              data-no-tab-swipe
-              className="spine-segment max-w-full overflow-x-auto no-scrollbar"
-            >
-              {THEME_OPTIONS.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onUpdateSettings({ theme: id })}
-                  className={`spine-seg-btn inline-flex items-center gap-1 ${
-                    settings.theme === id ? 'active' : ''
-                  }`}
-                >
-                  <Icon className="h-3 w-3" />
-                  {label}
-                </button>
-              ))}
-            </div>
+            {themeSegmentedPill}
           </div>
 
-          <div className="spine-inset p-4 border border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-3">
+          <div className="spine-inset p-3.5 border border-[var(--border-rule)] min-h-[36px] flex items-center justify-between gap-3">
             <div className="text-sm font-bold text-[var(--text-ink)]">Subject order</div>
-            <div
-              data-no-tab-swipe
-              className="spine-segment max-w-full overflow-x-auto no-scrollbar"
-            >
-              {SORT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdateSettings({ subjectSort: opt.id })}
-                  className={`spine-seg-btn ${activeSort === opt.id ? 'active' : ''}`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            {sortSegmentedPill}
           </div>
 
-          <label className="spine-inset p-4 border border-[var(--border-rule)] flex items-center justify-between gap-3 cursor-pointer">
+          <div className="spine-inset p-3.5 border border-[var(--border-rule)] min-h-[36px] flex items-center justify-between gap-3">
             <div className="text-sm font-bold text-[var(--text-ink)]">Today alerts</div>
-            <input
-              type="checkbox"
-              checked={settings.showFeeAlert}
-              onChange={(e) => onUpdateSettings({ showFeeAlert: e.target.checked })}
-              className="h-5 w-5 accent-[var(--brand-spine)] rounded"
-            />
-          </label>
-
-          <label className="spine-inset p-4 border border-[var(--border-rule)] flex items-center justify-between gap-3 cursor-pointer">
-            <div className="text-sm font-bold text-[var(--text-ink)]">Auto-sync on open</div>
-            <input
-              type="checkbox"
-              checked={settings.autoRefreshOnOpen}
-              onChange={(e) => onUpdateSettings({ autoRefreshOnOpen: e.target.checked })}
-              className="h-5 w-5 accent-[var(--brand-spine)] rounded"
-            />
-          </label>
-
-          <div className="spine-inset p-4 border border-[var(--border-rule)] md:col-span-2 flex items-center justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="text-sm font-bold text-[var(--text-ink)]">Verify Session</div>
-              {verifyMessage && (
-                <div
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold tnum"
-                  style={{ color: 'var(--status-safe)' }}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span>{verifyMessage}</span>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={onVerifyPortal}
-              disabled={verifyingPortal}
-              className="spine-control shrink-0 min-h-[38px] px-4 py-2 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-2"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-[var(--brand-spine)] ${verifyingPortal ? 'animate-spin' : ''}`}
-              />
-              <span>{verifyingPortal ? 'Verifying…' : 'Verify'}</span>
-            </button>
+            {renderToggleSwitch(settings.showFeeAlert, 'Today alerts', () =>
+              onUpdateSettings({ showFeeAlert: !settings.showFeeAlert }),
+            )}
           </div>
 
-          <div className="spine-inset p-4 sm:p-5 border border-[var(--border-rule)] md:col-span-2 space-y-3">
+          <div className="spine-inset p-3.5 border border-[var(--border-rule)] min-h-[36px] flex items-center justify-between gap-3">
+            <div className="text-sm font-bold text-[var(--text-ink)]">Auto-sync on open</div>
+            {renderToggleSwitch(
+              settings.autoRefreshOnOpen,
+              'Auto-sync on open',
+              () =>
+                onUpdateSettings({
+                  autoRefreshOnOpen: !settings.autoRefreshOnOpen,
+                }),
+            )}
+          </div>
+
+          <div className="spine-inset p-3.5 sm:p-4 border border-[var(--border-rule)] col-span-2 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="text-sm font-bold text-[var(--text-ink)]">Keyboard Shortcuts</div>
               <span className="rounded-full bg-[var(--bg-paper)] border border-[var(--border-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-mute)]">
@@ -521,48 +508,63 @@ export function SettingsPanel({
               ))}
             </div>
           </div>
-        </div>
 
-        {onOpenTour && (
-          <div className="spine-inset p-4 border border-[var(--border-rule)] flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <PlayCircle className="h-4 w-4 text-[var(--brand-spine)] shrink-0" />
-              <div className="text-sm font-bold text-[var(--text-ink)]">Feature Tour</div>
+          {/* Combined Session / Account card (P1) */}
+          <div className="spine-inset p-3.5 border border-[var(--border-rule)] col-span-2 space-y-2.5">
+            <div className="min-h-[36px] flex items-center justify-between gap-3">
+              <div className="text-sm font-bold text-[var(--text-ink)]">Verify Session</div>
+              {verifyPillButton}
             </div>
-            <button
-              type="button"
-              onClick={onOpenTour}
-              className="spine-control shrink-0 min-h-[38px] px-4 py-2 text-xs font-semibold text-[var(--brand-spine)]"
-            >
-              Start Tour
-            </button>
-          </div>
-        )}
 
-        {onOpenPrivacy && (
-          <div className="spine-inset p-4 border border-[var(--border-rule)] flex items-center justify-between gap-3">
-            <div className="text-sm font-bold text-[var(--text-ink)]">Privacy &amp; Legal</div>
-            <button
-              type="button"
-              onClick={onOpenPrivacy}
-              className="spine-control shrink-0 min-h-[38px] px-4 py-2 text-xs font-semibold text-[var(--brand-spine)]"
-            >
-              View Details
-            </button>
-          </div>
-        )}
+            <div className="h-px bg-[var(--border-subtle)]" />
 
-        <div className="pt-4 border-t border-[var(--border-rule)] flex items-center justify-end">
-          <button
-            type="button"
-            onClick={onLogout}
-            className="rounded-full border border-[var(--border-rule)] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 min-h-[38px]"
-            style={{ color: 'var(--status-risk)', backgroundColor: 'var(--status-risk-bg)' }}
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Log out
-          </button>
+            <div className="min-h-[36px] flex items-center justify-between gap-3">
+              <div className="text-sm font-bold text-[var(--text-secondary)]">Account</div>
+              {logoutPillButton}
+            </div>
+          </div>
         </div>
+
+        {infoTileCount > 0 && (
+          <div className="grid grid-cols-2 gap-3">
+            {onOpenTour && (
+              <div
+                className={`spine-inset p-3.5 border border-[var(--border-rule)] min-h-[36px] flex items-center justify-between gap-3 ${
+                  infoTileCount === 1 ? 'col-span-2' : ''
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <PlayCircle className="h-4 w-4 text-[var(--brand-spine)] shrink-0" aria-hidden="true" />
+                  <div className="text-sm font-bold text-[var(--text-ink)]">Feature Tour</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenTour}
+                  className="spine-control shrink-0 h-8 min-w-[96px] px-3 text-xs font-semibold text-[var(--brand-spine)] inline-flex items-center justify-center cursor-pointer"
+                >
+                  Start Tour
+                </button>
+              </div>
+            )}
+
+            {onOpenPrivacy && (
+              <div
+                className={`spine-inset p-3.5 border border-[var(--border-rule)] min-h-[36px] flex items-center justify-between gap-3 ${
+                  infoTileCount === 1 ? 'col-span-2' : ''
+                }`}
+              >
+                <div className="text-sm font-bold text-[var(--text-ink)]">Privacy &amp; Legal</div>
+                <button
+                  type="button"
+                  onClick={onOpenPrivacy}
+                  className="spine-control shrink-0 h-8 min-w-[96px] px-3 text-xs font-semibold text-[var(--brand-spine)] inline-flex items-center justify-center cursor-pointer"
+                >
+                  View Details
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </>
   );
