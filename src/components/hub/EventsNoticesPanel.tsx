@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Clock, ExternalLink, FileText } from 'lucide-react';
-import { detectSlashDateOrder, formatDateDdMmYyyy } from '@/lib/format';
+import { detectSlashDateOrder, formatDateDdMmYyyy, safeExternalUrl } from '@/lib/format';
 import type { CampusEvent, EventCategory, PortalSnapshot } from '@/types/portal';
 
 const CANONICAL_CATS: EventCategory[] = [
@@ -85,19 +85,6 @@ function formatTimeNice(raw: string): string {
     .trim()
     .replace(/(\d)(AM|PM)\b/gi, '$1 $2')
     .replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
-}
-
-function safeExternalUrl(raw?: string): string | null {
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 function getCategoryBadgeClasses(cat: EventCategory): string {
@@ -220,6 +207,7 @@ export function EventsNoticesPanel({ snapshot }: { snapshot: PortalSnapshot }) {
         >
           <button
             type="button"
+            aria-pressed={activeTab === 'events'}
             onClick={() => setActiveTab('events')}
             className={`rounded-full px-4 py-1.5 text-xs transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'events'
@@ -231,6 +219,7 @@ export function EventsNoticesPanel({ snapshot }: { snapshot: PortalSnapshot }) {
           </button>
           <button
             type="button"
+            aria-pressed={activeTab === 'notices'}
             onClick={() => setActiveTab('notices')}
             className={`rounded-full px-4 py-1.5 text-xs transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'notices'
@@ -251,10 +240,11 @@ export function EventsNoticesPanel({ snapshot }: { snapshot: PortalSnapshot }) {
               <button
                 key={cat}
                 type="button"
+                aria-pressed={effectiveCat === cat}
                 onClick={() => setEventCat(cat)}
                 className={`shrink-0 h-8 rounded-full px-3.5 text-xs font-semibold border transition-colors cursor-pointer ${
                   effectiveCat === cat
-                    ? 'bg-[var(--brand-soft)] text-[var(--brand-spine)] border-[#F08A38]/40 font-bold'
+                    ? 'bg-[var(--brand-soft)] text-[var(--brand-text)] border-[#F08A38]/40 font-bold'
                     : 'bg-[var(--bg-inset)] text-[var(--text-secondary)] border-[var(--border-rule)] hover:text-[var(--text-ink)]'
                 }`}
               >

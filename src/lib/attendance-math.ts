@@ -853,3 +853,22 @@ export function getNextRoutineSlot(slots: RoutineSlot[], now = new Date()): {
   }
   return { live, next, remaining };
 }
+
+/**
+ * Returns the most recent `count` non-Sunday ISO dates ending at `todayIso`,
+ * used by Quick Sync to pick up retroactive faculty attendance updates.
+ */
+export function getRecentWeekdayIsos(todayIso: string, count = 3): string[] {
+  const safeCount = Math.max(0, Math.floor(count));
+  if (safeCount === 0 || !/^\d{4}-\d{2}-\d{2}$/.test(todayIso)) return [];
+  const d = new Date(`${todayIso}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return [];
+  const out: string[] = [];
+  for (let steps = 0; steps < safeCount + 7 && out.length < safeCount; steps++) {
+    if (d.getDay() !== 0) {
+      out.push(toLocalIsoDate(d));
+    }
+    d.setDate(d.getDate() - 1);
+  }
+  return out.reverse();
+}

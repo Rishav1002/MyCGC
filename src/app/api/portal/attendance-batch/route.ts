@@ -4,13 +4,17 @@ import {
   extractHiddenInputs,
   fetchWithJar,
   isErpAuthRedirect,
+  isErpUpstreamOutage,
   withErpSession,
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
   expiredSessionResponse,
   NO_STORE_HEADERS,
+  readJsonBodyCapped,
   readSessionFromRequest,
+  SessionStoreUnavailableError,
+  sessionStoreUnavailableResponse,
 } from '@/lib/erp/session';
 import { classifyErpError, logErpEvent } from '@/lib/erp/telemetry';
 import { isValidAttendancePageHtml, parseDateWiseAttendanceColVerified } from '@/lib/erp/parsers';
@@ -54,7 +58,16 @@ export async function POST(req: Request) {
       return expiredSessionResponse(req);
     }
 
-    const body = (await req.json().catch(() => null)) as {
+    const bodyRead = await readJsonBodyCapped(req, 16 * 1024);
+    if (bodyRead.tooLarge) {
+      return NextResponse.json(
+        { error: 'Request payload too large.' },
+        { status: 413, headers: NO_STORE_HEADERS },
+      );
+    }
+    const body = (bodyRead.data && typeof bodyRead.data === 'object'
+      ? bodyRead.data
+      : null) as {
       dates?: unknown;
     } | null;
 
@@ -75,6 +88,9 @@ export async function POST(req: Request) {
       const res = await fetchWithJar(activeJar, ATTENDANCE_URL, {
         headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
       });
+      if (isErpUpstreamOutage(res)) {
+        throw new ErpError('CGC ERP is temporarily unavailable. Please try again shortly.', 503);
+      }
       return {
         result: { attGet: res, activeJar },
         authExpired: isErpAuthRedirect(res),
@@ -109,7 +125,7 @@ export async function POST(req: Request) {
     const workerCount = Math.min(4, dates.length);
     await Promise.all(
       Array.from({ length: workerCount }, async () => {
-        while (cursor < dates.length) {
+        while (cursor < dates.length && !sawAuthRedirect) {
           const dateIso = dates[cursor++];
           const llLabel = formatDateMomentLl(dateIso);
           const form = buildAttendanceForm(currentInputs, llLabel);
@@ -126,7 +142,7 @@ export async function POST(req: Request) {
           if (res && isErpAuthRedirect(res)) {
             sawAuthRedirect = true;
             retrySequential.push(dateIso);
-            continue;
+            break;
           }
           if (!res || !isValidAttendancePageHtml(res.text)) {
             retrySequential.push(dateIso);
@@ -212,6 +228,15 @@ export async function POST(req: Request) {
     });
     return out;
   } catch (err) {
+    if (err instanceof SessionStoreUnavailableError) {
+      logErpEvent({
+        route: '/api/portal/attendance-batch',
+        status: 503,
+        errorCode: 'SESSION_STORE_UNAVAILABLE',
+        durationMs: Date.now() - startedAt,
+      });
+      return sessionStoreUnavailableResponse();
+    }
     const status = err instanceof ErpError ? err.status : 500;
     logErpEvent({
       route: '/api/portal/attendance-batch',

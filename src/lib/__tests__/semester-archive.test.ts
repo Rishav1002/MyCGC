@@ -252,4 +252,129 @@ describe('semester labels, rollover detection, and exam timing', () => {
     const mergedExams = mergeExamDatesheets(sem1Snap.exams, sem2Fresh.exams);
     expect(mergedExams.map((e) => e.subjectCode)).toEqual(['CS101', 'CS201']);
   });
+
+  it('replaces rescheduled future exams while preserving past exams on Full Sync', () => {
+    const prevExams: ExamDateItem[] = [
+      {
+        examType: 'End Sem',
+        subjectCode: 'CS101',
+        subjectName: 'Algorithms',
+        subjectShort: 'CS101',
+        dateStr: '10/12/2026',
+        isoDate: '2026-12-10',
+        fromTime: '09:30 AM',
+        toTime: '12:30 PM',
+        location: 'Block 3',
+        blockNo: '3',
+      },
+      {
+        examType: 'MST-1',
+        subjectCode: 'CS201',
+        subjectName: 'Operating Systems',
+        subjectShort: 'CS201',
+        dateStr: '15/03/2027',
+        isoDate: '2027-03-15',
+        fromTime: '10:00 AM',
+        toTime: '11:30 AM',
+        location: 'Block 2',
+        blockNo: '2',
+      },
+      {
+        examType: 'MST-1',
+        subjectCode: 'CS202',
+        subjectName: 'DBMS',
+        subjectShort: 'CS202',
+        dateStr: '16/03/2027',
+        isoDate: '2027-03-16',
+        fromTime: '10:00 AM',
+        toTime: '11:30 AM',
+        location: 'Block 2',
+        blockNo: '2',
+      },
+    ];
+
+    const rescheduledFresh: ExamDateItem[] = [
+      {
+        ...prevExams[1],
+        dateStr: '20/03/2027',
+        isoDate: '2027-03-20',
+      },
+      prevExams[2],
+    ];
+
+    const merged = mergeExamDatesheets(prevExams, rescheduledFresh, {
+      replaceUpcoming: true,
+      todayIso: '2027-01-01',
+    });
+
+    expect(merged.map((e) => `${e.subjectCode}@${e.isoDate}`)).toEqual([
+      'CS101@2026-12-10',
+      'CS202@2027-03-16',
+      'CS201@2027-03-20',
+    ]);
+
+    // When fresh is empty, existing upcoming exams must remain preserved
+    const mergedWithEmptyFresh = mergeExamDatesheets(prevExams, [], {
+      replaceUpcoming: true,
+      todayIso: '2027-01-01',
+    });
+    expect(mergedWithEmptyFresh).toHaveLength(3);
+  });
+
+  it('overwrites existing (semester, examType) groups cleanly with updated or newly added subjects', () => {
+    const prevResults = [
+      {
+        semester: 'SEM 1',
+        examType: 'End-Sem',
+        spi: '8.10',
+        subjects: [
+          {
+            shortCode: 'CS101',
+            subjectCode: 'CS101',
+            fullName: 'Algorithms',
+            obtainedMarks: 40,
+            totalMarks: 60,
+            status: 'Pass',
+            isAbsent: false,
+          },
+        ],
+      },
+    ];
+
+    const freshResults = [
+      {
+        semester: 'SEMESTER - 1',
+        examType: 'End-Sem',
+        spi: '8.75',
+        subjects: [
+          {
+            shortCode: 'CS101',
+            subjectCode: 'CS101',
+            fullName: 'Algorithms',
+            obtainedMarks: 52,
+            totalMarks: 60,
+            status: 'Pass',
+            isAbsent: false,
+          },
+          {
+            shortCode: 'CS102',
+            subjectCode: 'CS102',
+            fullName: 'Discrete Math',
+            obtainedMarks: 49,
+            totalMarks: 60,
+            status: 'Pass',
+            isAbsent: false,
+          },
+        ],
+      },
+    ];
+
+    const merged = mergeExamResultGroups(prevResults, freshResults);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].semester).toBe('Sem 1');
+    expect(merged[0].spi).toBe('8.75');
+    expect(merged[0].subjects).toHaveLength(2);
+    expect(merged[0].subjects[0].obtainedMarks).toBe(52);
+    expect(merged[0].subjects[1].subjectCode).toBe('CS102');
+  });
 });

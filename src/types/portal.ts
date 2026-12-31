@@ -299,6 +299,8 @@ export interface SyncModuleStatus {
   dailyRoutine: boolean;
   profile: boolean;
   fees: boolean;
+  feesPending?: boolean;
+  feesPaid?: boolean;
   results: boolean;
   exams: boolean;
   notices: boolean;

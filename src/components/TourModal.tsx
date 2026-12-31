@@ -368,7 +368,7 @@ function TourModalDialog({ onClose }: { onClose: () => void }) {
     >
       <div
         ref={dialogRef}
-        className="tour-modal-pop glass-popover w-full max-w-[540px] h-[510px] sm:h-[470px] max-h-[90dvh] p-5 sm:p-6 flex flex-col justify-between"
+        className="tour-modal-pop glass-popover w-full max-w-[540px] max-h-[85dvh] min-h-[420px] p-5 sm:p-6 flex flex-col justify-between"
       >
         {/* Brand Top Bar */}
         <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-rule)] shrink-0">
@@ -382,7 +382,7 @@ function TourModalDialog({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={onClose}
             aria-label="Close tour"
-            className="w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] transition-colors shrink-0"
+            className="relative w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] transition-colors shrink-0 before:content-[''] before:absolute before:-inset-2"
           >
             <X className="w-4 h-4" />
           </button>

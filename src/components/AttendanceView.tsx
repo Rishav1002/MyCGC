@@ -342,6 +342,7 @@ export function AttendanceView({
                 <button
                   type="button"
                   data-active={dataSource === 'live'}
+                  aria-pressed={dataSource === 'live'}
                   onClick={() => setDataSource('live')}
                   className={`spine-seg-btn ${dataSource === 'live' ? 'active' : ''}`}
                 >
@@ -350,6 +351,7 @@ export function AttendanceView({
                 <button
                   type="button"
                   data-active={dataSource === 'erp'}
+                  aria-pressed={dataSource === 'erp'}
                   onClick={() => setDataSource('erp')}
                   className={`spine-seg-btn ${dataSource === 'erp' ? 'active' : ''}`}
                 >
@@ -362,7 +364,7 @@ export function AttendanceView({
               </span>
 
               {simTotals.active && (
-                <span className="rounded-full px-3 py-1 text-xs font-semibold tnum bg-[var(--brand-soft)] text-[var(--brand-spine)]">
+                <span className="rounded-full px-3 py-1 text-xs font-semibold tnum bg-[var(--brand-soft)] text-[var(--brand-text)]">
                   +{simTotals.addP}P / +{simTotals.addA}A
                 </span>
               )}

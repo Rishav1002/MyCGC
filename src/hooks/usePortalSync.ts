@@ -5,6 +5,7 @@ import {
   buildDateRangeIso,
   countMissingDates,
   getDefaultSemesterStart,
+  getRecentWeekdayIsos,
   getSemesterNumber,
   isBetterFacultyName,
   normalizeSemesterLabel,
@@ -19,6 +20,7 @@ import {
   mergeSpiCpiHistory,
 } from '@/lib/semester-archive';
 import {
+  clearAllLocalData,
   loadCachedDateLogs,
   loadLastSyncMode,
   mergeFacultyMaps,
@@ -38,10 +40,13 @@ function mergeRoutineByDay(
   preserveWeekly: boolean,
 ): PortalSnapshot['weeklyRoutine'] {
   const byDay = new Map<number, PortalSnapshot['weeklyRoutine']>();
-  for (const slot of prevWeekly) {
-    const arr = byDay.get(slot.dayIndex) ?? [];
-    arr.push(slot);
-    byDay.set(slot.dayIndex, arr);
+  const seedFromPrev = preserveWeekly || freshWeekly.length === 0;
+  if (seedFromPrev) {
+    for (const slot of prevWeekly) {
+      const arr = byDay.get(slot.dayIndex) ?? [];
+      arr.push(slot);
+      byDay.set(slot.dayIndex, arr);
+    }
   }
 
   const prevMetaBySub = new Map<string, { room: string; faculty: string }>();
@@ -157,6 +162,18 @@ function mergeSnapshotWithPrevious(
           prev.academic.syllabi?.length
             ? prev.academic.syllabi
             : fresh.academic.syllabi,
+        labManuals:
+          status?.subjectDetails === false &&
+          !fresh.academic.labManuals?.length &&
+          prev.academic.labManuals?.length
+            ? prev.academic.labManuals
+            : fresh.academic.labManuals,
+        teachingSchemes:
+          status?.subjectDetails === false &&
+          !fresh.academic.teachingSchemes?.length &&
+          prev.academic.teachingSchemes?.length
+            ? prev.academic.teachingSchemes
+            : fresh.academic.teachingSchemes,
       };
 
   const keepProfile = preserve('profile', Object.keys(prev.profile.academic).length > 0);
@@ -178,7 +195,23 @@ function mergeSnapshotWithPrevious(
   const mergedResults = mergeExamResultGroups(prev.results, fresh.results);
   const mergedFinalResults = mergeFinalResults(prev.finalResults, fresh.finalResults);
   const mergedSpiCpiHistory = mergeSpiCpiHistory(prev.spiCpiHistory, fresh.spiCpiHistory);
-  const mergedExams = mergeExamDatesheets(prev.exams, fresh.exams);
+  const mergedExams = mergeExamDatesheets(prev.exams, fresh.exams, {
+    replaceUpcoming: status?.exams === true,
+    todayIso: toLocalIsoDate(),
+  });
+  const fees = preserve('fees', prev.fees.length > 0)
+    ? prev.fees
+    : status?.feesPending === true && status?.feesPaid === false
+      ? [
+          ...fresh.fees.filter((f) => f.status === 'pending'),
+          ...prev.fees.filter((f) => f.status === 'paid'),
+        ]
+      : status?.feesPending === false && status?.feesPaid === true
+        ? [
+            ...prev.fees.filter((f) => f.status === 'pending'),
+            ...fresh.fees.filter((f) => f.status === 'paid'),
+          ]
+        : fresh.fees;
   const mergedResultSemestersMap = new Map<string, string>();
   for (const s of [...(prev.resultSemesters ?? []), ...(fresh.resultSemesters ?? [])]) {
     const norm = normalizeSemesterLabel(s);
@@ -224,7 +257,7 @@ function mergeSnapshotWithPrevious(
     dailyRoutine: preserve('dailyRoutine', prev.dailyRoutine.length > 0)
       ? prev.dailyRoutine
       : fresh.dailyRoutine,
-    fees: preserve('fees', prev.fees.length > 0) ? prev.fees : fresh.fees,
+    fees,
     results: mergedResults,
     exams: mergedExams,
     notices: preserve('notices', prev.notices.length > 0) ? prev.notices : fresh.notices,
@@ -242,14 +275,19 @@ function mergeSnapshotWithPrevious(
 
 async function fetchBatchChunkWithRetry(
   dates: string[],
+  parentSignal?: AbortSignal,
 ): Promise<
   | { status: 401 }
+  | { status: 'aborted' }
   | { ok: true; logs: PortalSnapshot['dateLogs']; failedDates: string[] }
   | { ok: false }
 > {
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (parentSignal?.aborted) return { status: 'aborted' };
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 35000);
+    const onParentAbort = () => controller.abort();
+    parentSignal?.addEventListener('abort', onParentAbort, { once: true });
     try {
       const res = await fetch('/api/portal/attendance-batch', {
         method: 'POST',
@@ -258,6 +296,7 @@ async function fetchBatchChunkWithRetry(
         body: JSON.stringify({ dates }),
         signal: controller.signal,
       });
+      if (parentSignal?.aborted) return { status: 'aborted' };
       if (res.status === 401) return { status: 401 };
       if (res.ok) {
         const payload = (await res.json()) as {
@@ -272,12 +311,15 @@ async function fetchBatchChunkWithRetry(
       }
       if (res.status < 500) break;
     } catch {
+      if (parentSignal?.aborted) return { status: 'aborted' };
       // Transient network error or timeout — retry once
     } finally {
       window.clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onParentAbort);
     }
     if (attempt === 0) {
       await new Promise((r) => window.setTimeout(r, 650));
+      if (parentSignal?.aborted) return { status: 'aborted' };
     }
   }
   return { ok: false };
@@ -316,9 +358,21 @@ export function usePortalSync({
   } | null>(null);
 
   const syncInFlightRef = useRef(false);
+  const activeSyncAbortRef = useRef<AbortController | null>(null);
+  const syncRunIdRef = useRef(0);
   const snapshotRef = useRef<PortalSnapshot | null>(null);
   const activePageRef = useRef<NavPage>(activePage);
   const toastTimerRef = useRef<number | null>(null);
+
+  const cancelSync = useCallback(() => {
+    syncRunIdRef.current += 1;
+    activeSyncAbortRef.current?.abort();
+    activeSyncAbortRef.current = null;
+    syncInFlightRef.current = false;
+    setIsSyncing(false);
+    setSyncStage(null);
+    setBatchProgress(null);
+  }, []);
 
   const showToast = useCallback((message: string, durationMs = 2400) => {
     if (toastTimerRef.current !== null) {
@@ -334,6 +388,10 @@ export function usePortalSync({
 
   useEffect(() => {
     return () => {
+      syncRunIdRef.current += 1;
+      activeSyncAbortRef.current?.abort();
+      activeSyncAbortRef.current = null;
+      syncInFlightRef.current = false;
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
@@ -369,6 +427,10 @@ export function usePortalSync({
         return;
       }
       syncInFlightRef.current = true;
+      const runId = ++syncRunIdRef.current;
+      const runController = new AbortController();
+      activeSyncAbortRef.current = runController;
+      const isStale = () => runController.signal.aborted || runId !== syncRunIdRef.current;
 
       const {
         mode = 'quick',
@@ -388,6 +450,7 @@ export function usePortalSync({
         let baseSnap = existingSnap ?? snapshotRef.current;
         let moduleStatus: Partial<SyncModuleStatus> | undefined;
         let effectiveSemesterStart = targetSemesterStart;
+        let isNewSemesterAttendance = false;
 
         const missingCoreData =
           !baseSnap ||
@@ -402,50 +465,35 @@ export function usePortalSync({
           const syncController = new AbortController();
           const syncTimeoutMs = effectiveMode === 'quick' ? 25000 : 58000;
           const syncTimer = window.setTimeout(() => syncController.abort(), syncTimeoutMs);
+          const onRunAbort = () => syncController.abort();
+          runController.signal.addEventListener('abort', onRunAbort, { once: true });
           let res: Response;
-          const knownResultSemesters = Array.from(
-            new Set(
-              (baseSnap?.results ?? [])
-                .map((r) => normalizeSemesterLabel(r.semester))
-                .filter(Boolean),
-            ),
-          );
-          const knownFinalSemesters = Array.from(
-            new Set(
-              (baseSnap?.finalResults ?? [])
-                .map((r) => normalizeSemesterLabel(r.semester))
-                .filter(Boolean),
-            ),
-          );
-
           try {
             res = await fetch('/api/portal/sync', {
               method: 'POST',
               credentials: 'same-origin',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                mode: effectiveMode,
-                ...(knownResultSemesters.length > 0 ? { knownResultSemesters } : {}),
-                ...(knownFinalSemesters.length > 0 ? { knownFinalSemesters } : {}),
-              }),
+              body: JSON.stringify({ mode: effectiveMode }),
               signal: syncController.signal,
             });
           } catch (fetchErr) {
+            if (isStale()) return;
             if (fetchErr instanceof Error && fetchErr.name === 'AbortError') {
               throw new Error('Slow Internet Connection - tap Retry');
             }
             throw fetchErr;
           } finally {
             window.clearTimeout(syncTimer);
+            runController.signal.removeEventListener('abort', onRunAbort);
           }
 
+          if (isStale()) return;
+
           if (res.status === 401) {
-            if (!baseSnap) {
-              onRequireLogin();
-            } else {
-              setSessionExpiredBanner(true);
-              setSyncBannerError('Session expired. Sign in again');
-            }
+            await clearAllLocalData();
+            if (isStale()) return;
+            setSnapshot(null);
+            onRequireLogin();
             return;
           }
           const data = (await res.json()) as {
@@ -453,6 +501,7 @@ export function usePortalSync({
             moduleStatus?: Partial<SyncModuleStatus>;
             error?: string;
           };
+          if (isStale()) return;
           if (!res.ok || !data.snapshot) {
             throw new Error(data.error || 'Portal sync failed.');
           }
@@ -461,23 +510,27 @@ export function usePortalSync({
           const rolloverInfo = prevBeforeMerge
             ? detectSemesterRollover(prevBeforeMerge, data.snapshot)
             : { semChanged: false, subjectsChanged: false, freshResetToZero: false };
-          const isNewSemesterAttendance =
+          isNewSemesterAttendance =
             rolloverInfo.semChanged || rolloverInfo.subjectsChanged;
           baseSnap = mergeSnapshotWithPrevious(
             data.snapshot,
             prevBeforeMerge,
             moduleStatus,
           );
+          if (isStale()) return;
           if (isNewSemesterAttendance) {
             await saveCachedDateLogs(baseSnap.dateLogs);
+            if (isStale()) return;
             const nextDefaultStart = getDefaultSemesterStart();
             if (effectiveSemesterStart < nextDefaultStart) {
               effectiveSemesterStart = nextDefaultStart;
               onAdvanceSemesterStart?.(nextDefaultStart);
             }
           }
+          if (isStale()) return;
           setSnapshot(baseSnap);
           await saveCachedSnapshot(baseSnap);
+          if (isStale()) return;
           setSyncStage('Syncing…');
           if (!onlyHistoryIfEmpty) {
             setLastSyncMode(effectiveMode);
@@ -492,17 +545,26 @@ export function usePortalSync({
 
         const todayIso = toLocalIsoDate();
         const allDates = buildDateRangeIso(effectiveSemesterStart, todayIso);
-        const cachedLogs = await loadCachedDateLogs();
-        const existingLogs = { ...cachedLogs, ...baseSnap.dateLogs };
+        // Never re-hydrate stale previous-semester logs from IDB right after a rollover
+        const cachedLogs = isNewSemesterAttendance ? {} : await loadCachedDateLogs();
+        if (isStale()) return;
+        const existingLogs = isNewSemesterAttendance
+          ? { ...baseSnap.dateLogs }
+          : { ...cachedLogs, ...baseSnap.dateLogs };
 
         const freshFromSync = new Set(Object.keys(baseSnap?.dateLogs ?? {}));
+        const recentWeekdays = new Set(getRecentWeekdayIsos(todayIso, 3));
         const targetDates = (
           forceRebuild
             ? allDates
             : effectiveMode === 'quick'
               ? allDates
-                  .filter((d) => !(d in existingLogs) && !freshFromSync.has(d))
-                  .slice(-4)
+                  .filter(
+                    (d) =>
+                      !freshFromSync.has(d) &&
+                      (recentWeekdays.has(d) || !(d in existingLogs)),
+                  )
+                  .slice(-5)
               : allDates.filter((d) => !(d in existingLogs) && !freshFromSync.has(d))
         ).reverse();
 
@@ -513,16 +575,17 @@ export function usePortalSync({
         const runChunks = async (datesToFetch: string[], trackProgress: boolean) => {
           let dirtySinceFlush = false;
           for (let i = 0; i < datesToFetch.length; i += BATCH_CHUNK_SIZE) {
+            if (isStale()) return;
             const chunk = datesToFetch.slice(i, i + BATCH_CHUNK_SIZE);
-            const result = await fetchBatchChunkWithRetry(chunk);
+            const result = await fetchBatchChunkWithRetry(chunk, runController.signal);
+            if (isStale() || ('status' in result && result.status === 'aborted')) return;
 
-            if ('status' in result) {
-              if (dirtySinceFlush) {
-                await saveCachedDateLogs(accumulated);
-              }
+            if ('status' in result && result.status === 401) {
+              await clearAllLocalData();
+              if (isStale()) return;
               sessionDropped = true;
-              setSessionExpiredBanner(true);
-              setSyncBannerError('Session expired. Sign in again');
+              setSnapshot(null);
+              onRequireLogin();
               return;
             }
             if (trackProgress) {
@@ -531,7 +594,7 @@ export function usePortalSync({
                 total: datesToFetch.length,
               });
             }
-            if (!result.ok) {
+            if (!('ok' in result) || !result.ok) {
               for (const d of chunk) failedDateSet.add(d);
               continue;
             }
@@ -550,14 +613,16 @@ export function usePortalSync({
               const isLastChunk = i + BATCH_CHUNK_SIZE >= datesToFetch.length;
               if (chunkIndex % 2 === 1 || isLastChunk) {
                 dirtySinceFlush = false;
+                if (isStale()) return;
                 await saveCachedDateLogs(accumulated);
+                if (isStale()) return;
                 setSnapshot((prev) =>
                   prev ? { ...prev, dateLogs: { ...accumulated } } : prev,
                 );
               }
             }
           }
-          if (dirtySinceFlush) {
+          if (dirtySinceFlush && !isStale()) {
             await saveCachedDateLogs(accumulated);
           }
         };
@@ -569,20 +634,25 @@ export function usePortalSync({
             setBatchProgress({ done: 0, total: targetDates.length });
           }
           await runChunks(targetDates, showHistoryBar);
+          if (isStale()) return;
 
           if (!sessionDropped && failedDateSet.size > 0 && failedDateSet.size <= 20) {
             if (showHistoryBar) setSyncStage('Retrying…');
             await runChunks(Array.from(failedDateSet), false);
+            if (isStale()) return;
           }
         }
 
+        if (isStale() || sessionDropped) return;
         await saveCachedDateLogs(accumulated);
+        if (isStale()) return;
         const completedSnap: PortalSnapshot = {
           ...baseSnap,
           dateLogs: accumulated,
         };
         setSnapshot(completedSnap);
         await saveCachedSnapshot(completedSnap);
+        if (isStale()) return;
         if (effectiveMode === 'full') {
           triggerEntranceReplay(activePageRef.current);
         }
@@ -598,20 +668,24 @@ export function usePortalSync({
             : moduleStatus.chartData === false || moduleStatus.dailyRoutine === false
           : false;
 
-        if (!sessionDropped && (failedDateSet.size > 0 || remainingMissing > 0 || hasPartialModules)) {
+        if (failedDateSet.size > 0 || remainingMissing > 0 || hasPartialModules) {
           setSyncBannerError('Slow Internet Connection - tap Retry');
-        } else if (!sessionDropped) {
+        } else {
           showToast('Synced', 2600);
         }
       } catch (err) {
+        if (isStale()) return;
         setSyncBannerError(
           err instanceof Error ? err.message : 'Sync failed. Tap Retry.',
         );
       } finally {
-        syncInFlightRef.current = false;
-        setIsSyncing(false);
-        setSyncStage(null);
-        setBatchProgress(null);
+        if (runId === syncRunIdRef.current) {
+          activeSyncAbortRef.current = null;
+          syncInFlightRef.current = false;
+          setIsSyncing(false);
+          setSyncStage(null);
+          setBatchProgress(null);
+        }
       }
     },
     [onAdvanceSemesterStart, onRequireLogin, semesterStart, setSnapshot, showToast, triggerEntranceReplay],
@@ -624,17 +698,25 @@ export function usePortalSync({
 
   const fetchSingleDateLog = useCallback(
     async (dateIso: string) => {
-      if (snapshot?.mode === 'demo') return;
+      const currentSnap = snapshotRef.current;
+      if (currentSnap?.mode === 'demo') return;
+      const runId = syncRunIdRef.current;
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 15000);
       try {
         const res = await fetch('/api/portal/attendance-batch', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ dates: [dateIso] }),
+          signal: controller.signal,
         });
+        if (runId !== syncRunIdRef.current) return;
         if (res.status === 401) {
-          setSessionExpiredBanner(true);
-          setSyncBannerError('Session expired. Sign in again');
+          await clearAllLocalData();
+          if (runId !== syncRunIdRef.current) return;
+          setSnapshot(null);
+          onRequireLogin();
           return;
         }
         if (!res.ok) return;
@@ -642,21 +724,23 @@ export function usePortalSync({
           logs?: PortalSnapshot['dateLogs'];
           failedDates?: string[];
         };
+        if (runId !== syncRunIdRef.current) return;
         if (payload.logs && !payload.failedDates?.includes(dateIso) && dateIso in payload.logs) {
-          setSnapshot((prev) => {
-            if (!prev) return prev;
-            const updatedLogs = { ...prev.dateLogs, ...payload.logs };
-            void saveCachedDateLogs(updatedLogs);
-            const next = { ...prev, dateLogs: updatedLogs };
-            void saveCachedSnapshot(next);
-            return next;
-          });
+          const latest = snapshotRef.current;
+          if (!latest) return;
+          const updatedLogs = { ...latest.dateLogs, ...payload.logs };
+          const nextSnap: PortalSnapshot = { ...latest, dateLogs: updatedLogs };
+          setSnapshot(nextSnap);
+          await saveCachedDateLogs(updatedLogs);
+          await saveCachedSnapshot(nextSnap);
         }
       } catch {
-        // Ignore single-date failure silently
+        // Ignore single-date failure or timeout silently
+      } finally {
+        window.clearTimeout(timer);
       }
     },
-    [setSnapshot, snapshot?.mode],
+    [onRequireLogin, setSnapshot],
   );
 
   const handleVerifyPortal = useCallback(async () => {
@@ -716,5 +800,6 @@ export function usePortalSync({
     fetchSingleDateLog,
     handleVerifyPortal,
     clearSyncBanner,
+    cancelSync,
   };
 }

@@ -1,6 +1,6 @@
 /**
  * Lightweight Upstash Redis REST client (zero extra dependencies, Edge & Node compatible).
- * Returns null / no-op gracefully when neither UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN
+ * Returns null / { ok: false } gracefully when neither UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN
  * nor Vercel's KV_REST_API_URL / KV_REST_API_TOKEN are configured.
  */
 
@@ -16,31 +16,60 @@ export function isUpstashConfigured(): boolean {
 }
 
 const REDIS_TIMEOUT_MS = 2500;
+const REDIS_RETRY_DELAY_MS = 250;
+
+export type RedisCommandResult<T> = { ok: true; value: T | null } | { ok: false };
+
+async function runRedisCommandResult<T>(
+  command: Array<string | number>,
+  retries = 0,
+): Promise<RedisCommandResult<T>> {
+  const cfg = getUpstashConfig();
+  if (!cfg) return { ok: false };
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REDIS_TIMEOUT_MS);
+    try {
+      const res = await fetch(cfg.url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(command),
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        if (attempt < retries && res.status >= 500) {
+          await new Promise((r) => setTimeout(r, REDIS_RETRY_DELAY_MS));
+          continue;
+        }
+        return { ok: false };
+      }
+      const data = (await res.json()) as { result?: T };
+      return { ok: true, value: data.result ?? null };
+    } catch {
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, REDIS_RETRY_DELAY_MS));
+        continue;
+      }
+      return { ok: false };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { ok: false };
+}
 
 async function runRedisCommand<T>(command: Array<string | number>): Promise<T | null> {
-  const cfg = getUpstashConfig();
-  if (!cfg) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REDIS_TIMEOUT_MS);
-  try {
-    const res = await fetch(cfg.url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(command),
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { result?: T };
-    return data.result ?? null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await runRedisCommandResult<T>(command, 0);
+  return res.ok ? res.value : null;
+}
+
+export async function redisGetResult(key: string): Promise<RedisCommandResult<string>> {
+  return runRedisCommandResult<string>(['GET', key], 1);
 }
 
 export async function redisGet(key: string): Promise<string | null> {
@@ -48,8 +77,11 @@ export async function redisGet(key: string): Promise<string | null> {
 }
 
 export async function redisSetEx(key: string, ttlSeconds: number, value: string): Promise<boolean> {
-  const res = await runRedisCommand<string>(['SET', key, value, 'EX', Math.max(1, Math.floor(ttlSeconds))]);
-  return res === 'OK';
+  const res = await runRedisCommandResult<string>(
+    ['SET', key, value, 'EX', Math.max(1, Math.floor(ttlSeconds))],
+    1,
+  );
+  return res.ok && res.value === 'OK';
 }
 
 export async function redisDel(key: string): Promise<void> {

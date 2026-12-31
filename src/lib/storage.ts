@@ -158,7 +158,7 @@ export async function loadCachedSnapshot(): Promise<PortalSnapshot | null> {
   }
 }
 
-export async function saveCachedSnapshot(snapshot: PortalSnapshot): Promise<void> {
+export async function saveCachedSnapshot(snapshot: PortalSnapshot): Promise<boolean> {
   try {
     const cleaned = cleanSnapshotFaculty(snapshot);
     if (cleaned.facultyBySubject && Object.keys(cleaned.facultyBySubject).length > 0) {
@@ -171,8 +171,10 @@ export async function saveCachedSnapshot(snapshot: PortalSnapshot): Promise<void
       dateLogs: {},
     };
     await set(SNAPSHOT_KEY, slim);
+    return true;
   } catch {
     // Ignore storage quota errors gracefully
+    return false;
   }
 }
 
@@ -184,11 +186,13 @@ export async function loadCachedDateLogs(): Promise<Record<string, LectureLogEnt
   }
 }
 
-export async function saveCachedDateLogs(logs: Record<string, LectureLogEntry[]>): Promise<void> {
+export async function saveCachedDateLogs(logs: Record<string, LectureLogEntry[]>): Promise<boolean> {
   try {
     await set(DATELOGS_KEY, logs);
+    return true;
   } catch {
     // Ignore
+    return false;
   }
 }
 
@@ -304,6 +308,8 @@ export async function clearAllLocalData(): Promise<void> {
       localStorage.removeItem(LAST_FULL_SYNC_KEY);
       localStorage.removeItem(LAST_SYNC_MODE_KEY);
       localStorage.removeItem(FACULTY_MAP_KEY);
+      sessionStorage.removeItem('my_cgc_demo_mode');
+      sessionStorage.removeItem('my_cgc_just_logged_in');
     } catch {
       // Ignore
     }

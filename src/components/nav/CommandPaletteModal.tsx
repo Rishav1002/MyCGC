@@ -449,6 +449,7 @@ function CommandPaletteContent({
             }}
             placeholder="Jump to pages, subjects, exams, notices, or actions…"
             aria-label="Search commands"
+            aria-activedescendant={activeEntry ? `cmd-opt-${activeEntry.id}` : undefined}
             className="flex-1 min-w-0 bg-transparent text-[16px] lg:text-sm text-[var(--text-ink)] placeholder:text-[var(--text-mute)] focus:outline-none"
           />
           {query && (
@@ -469,7 +470,7 @@ function CommandPaletteContent({
             type="button"
             onClick={onClose}
             aria-label="Close Quick Jump"
-            className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-inset)]"
+            className="relative h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-2"
           >
             <X className="h-4 w-4" />
           </button>
@@ -499,6 +500,7 @@ function CommandPaletteContent({
 
                       return (
                         <button
+                          id={`cmd-opt-${item.id}`}
                           key={item.id}
                           ref={(el) => {
                             itemRefs.current[item.id] = el;

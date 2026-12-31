@@ -17,8 +17,7 @@ interface CountUpProps {
 
 /**
  * Smoothly rolls numeric displays using rAF.
- * StrictMode-safe: commits `prevReplayRef` only after animation completes
- * so StrictMode double-mount never aborts replay from 0.
+ * Hydration-safe (reads prefers-reduced-motion inside useEffect) and StrictMode-safe.
  */
 export function CountUp({
   value,
@@ -32,12 +31,18 @@ export function CountUp({
   className = '',
 }: CountUpProps) {
   const target = Number.isFinite(value) ? value : 0;
-  const reducedMotion =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const [display, setDisplay] = useState<number>(() => (replayKey && !reducedMotion ? 0 : target));
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [display, setDisplay] = useState<number>(target);
   const prevRef = useRef<number>(target);
   const prevReplayRef = useRef<number | string | undefined>(undefined);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   useEffect(() => {
     const hasReplayTrigger = Boolean(replayKey);
@@ -46,7 +51,8 @@ export function CountUp({
     if (reducedMotion) {
       prevRef.current = target;
       prevReplayRef.current = replayKey;
-      return;
+      const raf = requestAnimationFrame(() => setDisplay(target));
+      return () => cancelAnimationFrame(raf);
     }
 
     const startVal = isReplay ? 0 : prevRef.current;

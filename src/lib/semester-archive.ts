@@ -1,4 +1,8 @@
-import { getSemesterNumber, normalizeSemesterLabel } from '@/lib/attendance-math';
+import {
+  getSemesterNumber,
+  normalizeSemesterLabel,
+  toLocalIsoDate,
+} from '@/lib/attendance-math';
 import type {
   ExamDateItem,
   ExamResultGroup,
@@ -81,16 +85,27 @@ export function mergeSpiCpiHistory(
   );
 }
 
-/** Merges exam datesheets without losing past exams when ERP publishes a new semester. */
+/**
+ * Merges exam datesheets without losing past exams when ERP publishes a new semester.
+ * When `replaceUpcoming` is true and `fresh` is non-empty, future exams (>= todayIso)
+ * are replaced wholesale by `fresh` so rescheduled exam dates do not duplicate.
+ */
 export function mergeExamDatesheets(
   prev: ExamDateItem[] | undefined,
   fresh: ExamDateItem[] | undefined,
+  options?: { replaceUpcoming?: boolean; todayIso?: string },
 ): ExamDateItem[] {
   const byKey = new Map<string, ExamDateItem>();
   const keyOf = (ex: ExamDateItem) =>
     `${(ex.subjectCode || ex.subjectShort).trim().toUpperCase()}||${(ex.isoDate || ex.dateStr).trim()}||${(ex.examType || '').trim().toUpperCase()}`;
 
-  for (const ex of prev ?? []) byKey.set(keyOf(ex), ex);
+  const replaceUpcoming = Boolean(options?.replaceUpcoming) && (fresh?.length ?? 0) > 0;
+  const todayIso = options?.todayIso || toLocalIsoDate();
+
+  for (const ex of prev ?? []) {
+    if (replaceUpcoming && !(ex.isoDate && ex.isoDate < todayIso)) continue;
+    byKey.set(keyOf(ex), ex);
+  }
   for (const ex of fresh ?? []) byKey.set(keyOf(ex), ex);
   return Array.from(byKey.values()).sort((a, b) =>
     (a.isoDate || '').localeCompare(b.isoDate || ''),

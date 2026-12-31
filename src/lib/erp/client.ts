@@ -282,6 +282,7 @@ export async function fetchWithJar(
   maxRedirects = 8,
   maxBytes?: number,
   allowedHosts?: ReadonlySet<string>,
+  signal?: AbortSignal,
 ): Promise<{
   status: number;
   url: string;
@@ -293,6 +294,10 @@ export async function fetchWithJar(
   let currentOpts: RequestInit = { ...opts };
 
   for (let i = 0; i < maxRedirects; i++) {
+    if (signal?.aborted) {
+      throw new ErpError('CGC ERP server took too long to respond. Please retry.', 504);
+    }
+
     const validatedUrl = assertSafeCgcUrl(currentUrl, undefined, allowedHosts);
     currentUrl = validatedUrl.toString();
 
@@ -303,11 +308,20 @@ export async function fetchWithJar(
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 13000);
+    const onExternalAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
 
     let res: Response;
     try {
       res = await fetch(currentUrl, {
         ...currentOpts,
+        cache: 'no-store',
         headers,
         redirect: 'manual',
         signal: controller.signal,
@@ -319,6 +333,7 @@ export async function fetchWithJar(
       throw new ErpError('Unable to reach CGC ERP right now. Please retry.', 502);
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onExternalAbort);
     }
 
     const setCookies =
@@ -364,14 +379,30 @@ export async function fetchWithJar(
 
 export function isErpAuthRedirect(res: { status: number; url: string; text: string }): boolean {
   if (res.status === 401 || res.status === 403) return true;
-  if (res.status >= 400) return true;
+  // Do NOT treat upstream 5xx or 404 outages as expired student sessions
   try {
-    const host = new URL(res.url).hostname.toLowerCase();
+    const parsed = new URL(res.url);
+    const host = parsed.hostname.toLowerCase();
     if (host === 'login.cgc.ac.in') return true;
+    if (/\/login(?:\.aspx)?$/i.test(parsed.pathname)) return true;
   } catch {
-    return true;
+    return false;
   }
   return res.text.includes('id="txtuser"') && res.text.includes('id="txtpass"');
+}
+
+export function isErpUpstreamOutage(res: { status: number }): boolean {
+  return res.status >= 500 || res.status === 404;
+}
+
+const MAX_INLINE_AVATAR_CHARS = 2 * 1024 * 1024;
+const VALID_AVATAR_DATA_URL_RE =
+  /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+export function sanitizeInlineAvatarDataUrl(raw: string | null | undefined): string | null {
+  if (!raw || raw.length > MAX_INLINE_AVATAR_CHARS) return null;
+  const trimmed = raw.trim();
+  return VALID_AVATAR_DATA_URL_RE.test(trimmed) ? trimmed : null;
 }
 
 export function extractHiddenInputs(html: string): Record<string, string> {

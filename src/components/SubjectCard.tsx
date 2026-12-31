@@ -237,14 +237,15 @@ export function SubjectCard({
         <div>
         <button
           type="button"
+          aria-expanded={simOpen}
           onClick={() => setSimOpen((v) => !v)}
           className="spine-control w-full min-h-[38px] px-3.5 py-1.5 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]"
         >
           <span className="inline-flex items-center gap-1.5">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--brand-text)]" />
             What-if
             {isModified && (
-              <span className="tnum text-[var(--brand-spine)]">
+              <span className="tnum text-[var(--brand-text)]">
                 (+{addPresent}P / +{addAbsent}A)
               </span>
             )}
@@ -278,7 +279,7 @@ export function SubjectCard({
                       tabIndex={simOpen ? 0 : -1}
                       onClick={() => updateDelta(Math.max(0, addPresent - 1), addAbsent)}
                       aria-label="Decrease simulated attended lectures"
-                      className="h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)]"
+                      className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
@@ -288,7 +289,7 @@ export function SubjectCard({
                       tabIndex={simOpen ? 0 : -1}
                       onClick={() => updateDelta(addPresent + 1, addAbsent)}
                       aria-label="Increase simulated attended lectures"
-                      className="h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)]"
+                      className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
@@ -305,7 +306,7 @@ export function SubjectCard({
                       tabIndex={simOpen ? 0 : -1}
                       onClick={() => updateDelta(addPresent, Math.max(0, addAbsent - 1))}
                       aria-label="Decrease simulated skipped lectures"
-                      className="h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)]"
+                      className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
@@ -315,7 +316,7 @@ export function SubjectCard({
                       tabIndex={simOpen ? 0 : -1}
                       onClick={() => updateDelta(addPresent, addAbsent + 1)}
                       aria-label="Increase simulated skipped lectures"
-                      className="h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)]"
+                      className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
@@ -337,7 +338,7 @@ export function SubjectCard({
                       type="button"
                       tabIndex={simOpen ? 0 : -1}
                       onClick={() => updateDelta(0, 0)}
-                      className="inline-flex items-center gap-1 text-[var(--brand-spine)] font-semibold hover:underline"
+                      className="inline-flex items-center gap-1 text-[var(--brand-text)] font-semibold hover:underline"
                     >
                       <RotateCcw className="h-3 w-3" />
                       Reset

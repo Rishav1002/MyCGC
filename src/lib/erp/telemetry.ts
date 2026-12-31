@@ -10,6 +10,7 @@ export type ErpErrorCode =
   | 'BAD_REQUEST'
   | 'SIZE_EXCEEDED'
   | 'REDIS_FALLBACK'
+  | 'SESSION_STORE_UNAVAILABLE'
   | 'UNKNOWN';
 
 export type CoreErpModule = 'dashboard' | 'attendance' | 'timetable';

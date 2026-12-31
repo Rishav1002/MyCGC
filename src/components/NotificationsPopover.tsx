@@ -68,7 +68,7 @@ export function NotificationsPopover({
           <div className="flex items-center gap-2">
             <span className="text-sm font-bold text-[var(--text-ink)]">Activity</span>
             {unreadCount > 0 && (
-              <span className="rounded-full px-2 py-0.5 text-[11px] font-bold bg-[var(--brand-soft)] text-[var(--brand-spine)]">
+              <span className="rounded-full px-2 py-0.5 text-[11px] font-bold bg-[var(--brand-soft)] text-[var(--brand-text)]">
                 {unreadCount}
               </span>
             )}
@@ -77,7 +77,7 @@ export function NotificationsPopover({
             type="button"
             onClick={onClose}
             aria-label="Close Notifications"
-            className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-inset)] transition-colors"
+            className="relative h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] hover:bg-[var(--bg-inset)] transition-colors before:content-[''] before:absolute before:-inset-2"
           >
             <X className="h-4 w-4" />
           </button>
@@ -114,7 +114,7 @@ export function NotificationsPopover({
           </button>
         )}
 
-        {belowGoalSubjects.length > 0 && pendingFees.length === 0 && (
+        {belowGoalSubjects.length > 0 && (
           <button
             type="button"
             onClick={() => {
@@ -213,7 +213,7 @@ export function NotificationsPopover({
               onNavigate('events');
               onClose();
             }}
-            className="font-semibold text-[var(--brand-spine)] hover:underline"
+            className="font-semibold text-[var(--brand-text)] hover:underline"
           >
             View all events →
           </button>

@@ -3,6 +3,7 @@ import {
   ErpError,
   fetchWithJar,
   isErpAuthRedirect,
+  isErpUpstreamOutage,
   withErpSession,
 } from '@/lib/erp/client';
 import {
@@ -10,6 +11,8 @@ import {
   expiredSessionResponse,
   NO_STORE_HEADERS,
   readSessionFromRequest,
+  SessionStoreUnavailableError,
+  sessionStoreUnavailableResponse,
 } from '@/lib/erp/session';
 import { classifyErpError, logErpEvent } from '@/lib/erp/telemetry';
 import { parseDashboard } from '@/lib/erp/parsers';
@@ -18,17 +21,27 @@ import { parseDashboard } from '@/lib/erp/parsers';
  * Fast cookie-only session check used on /login startup without re-hitting the upstream ERP.
  */
 export async function GET(req: Request) {
-  const session = await readSessionFromRequest(req);
-  if (!session) {
+  try {
+    const session = await readSessionFromRequest(req);
+    if (!session) {
+      return NextResponse.json(
+        { authenticated: false },
+        { status: 401, headers: NO_STORE_HEADERS },
+      );
+    }
+    return NextResponse.json(
+      { authenticated: true, studentId: session.studentId },
+      { headers: NO_STORE_HEADERS },
+    );
+  } catch (err) {
+    if (err instanceof SessionStoreUnavailableError) {
+      return sessionStoreUnavailableResponse();
+    }
     return NextResponse.json(
       { authenticated: false },
-      { status: 401, headers: NO_STORE_HEADERS },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
-  return NextResponse.json(
-    { authenticated: true, studentId: session.studentId },
-    { headers: NO_STORE_HEADERS },
-  );
 }
 
 /**
@@ -52,6 +65,9 @@ export async function POST(req: Request) {
       const res = await fetchWithJar(activeJar, 'https://student.cgc.ac.in/Dashboard.aspx', {
         headers: { Referer: 'https://student.cgc.ac.in/Dashboard.aspx' },
       });
+      if (isErpUpstreamOutage(res)) {
+        throw new ErpError('CGC ERP is temporarily unavailable. Please try again shortly.', 503);
+      }
       return {
         result: { dashRes: res, activeJar },
         authExpired: isErpAuthRedirect(res),
@@ -90,6 +106,15 @@ export async function POST(req: Request) {
     });
     return out;
   } catch (err) {
+    if (err instanceof SessionStoreUnavailableError) {
+      logErpEvent({
+        route: '/api/portal/verify',
+        status: 503,
+        errorCode: 'SESSION_STORE_UNAVAILABLE',
+        durationMs: Date.now() - startedAt,
+      });
+      return sessionStoreUnavailableResponse();
+    }
     const status = err instanceof ErpError ? err.status : 500;
     logErpEvent({
       route: '/api/portal/verify',

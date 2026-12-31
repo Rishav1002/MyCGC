@@ -99,7 +99,7 @@ export function SettingsPanel({
         onClick={() => setGoalPct(settings.attendanceGoal - 1)}
         disabled={settings.attendanceGoal <= 30}
         aria-label="Decrease target percentage"
-        className="h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-paper)] disabled:opacity-35 transition-colors shrink-0 cursor-pointer"
+        className="relative h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-paper)] disabled:opacity-35 transition-colors shrink-0 cursor-pointer before:content-[''] before:absolute before:-inset-y-2 before:-inset-x-1"
       >
         <Minus className="h-3 w-3" aria-hidden="true" />
       </button>
@@ -120,9 +120,9 @@ export function SettingsPanel({
           onBlur={() => setGoalPct(Number(customGoalInput) || settings.attendanceGoal)}
           aria-label="Custom goal percentage"
           style={{ width: `${Math.min(3, Math.max(2, customGoalInput.length))}ch` }}
-          className="goal-input min-w-0 bg-transparent text-[16px] lg:text-xs tnum font-extrabold text-[var(--brand-spine)] focus:outline-none text-right"
+          className="goal-input min-w-0 bg-transparent text-[16px] lg:text-xs tnum font-extrabold text-[var(--brand-text)] focus:outline-none text-right"
         />
-        <span className="text-xs font-extrabold text-[var(--brand-spine)] shrink-0">%</span>
+        <span className="text-xs font-extrabold text-[var(--brand-text)] shrink-0">%</span>
       </label>
 
       <button
@@ -130,7 +130,7 @@ export function SettingsPanel({
         onClick={() => setGoalPct(settings.attendanceGoal + 1)}
         disabled={settings.attendanceGoal >= 100}
         aria-label="Increase target percentage"
-        className="h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-paper)] disabled:opacity-35 transition-colors shrink-0 cursor-pointer"
+        className="relative h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-ink)] hover:bg-[var(--bg-paper)] disabled:opacity-35 transition-colors shrink-0 cursor-pointer before:content-[''] before:absolute before:-inset-y-2 before:-inset-x-1"
       >
         <Plus className="h-3 w-3" aria-hidden="true" />
       </button>
@@ -540,7 +540,7 @@ export function SettingsPanel({
                 <button
                   type="button"
                   onClick={onOpenTour}
-                  className="spine-control shrink-0 h-8 min-w-[96px] px-3 text-xs font-semibold text-[var(--brand-spine)] inline-flex items-center justify-center cursor-pointer"
+                  className="spine-control shrink-0 h-8 min-w-[96px] px-3 text-xs font-semibold text-[var(--brand-text)] inline-flex items-center justify-center cursor-pointer"
                 >
                   Start Tour
                 </button>
@@ -557,7 +557,7 @@ export function SettingsPanel({
                 <button
                   type="button"
                   onClick={onOpenPrivacy}
-                  className="spine-control shrink-0 h-8 min-w-[96px] px-3 text-xs font-semibold text-[var(--brand-spine)] inline-flex items-center justify-center cursor-pointer"
+                  className="spine-control shrink-0 h-8 min-w-[96px] px-3 text-xs font-semibold text-[var(--brand-text)] inline-flex items-center justify-center cursor-pointer"
                 >
                   View Details
                 </button>

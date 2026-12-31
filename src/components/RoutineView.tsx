@@ -359,6 +359,7 @@ export function RoutineView({
           <div className="spine-segment shrink-0">
             <button
               type="button"
+              aria-pressed={viewMode === 'cards'}
               onClick={() => setViewMode('cards')}
               className={`spine-seg-btn inline-flex items-center gap-1.5 ${
                 viewMode === 'cards' ? 'active' : ''
@@ -369,6 +370,7 @@ export function RoutineView({
             </button>
             <button
               type="button"
+              aria-pressed={viewMode === 'grid'}
               onClick={() => setViewMode('grid')}
               className={`spine-seg-btn inline-flex items-center gap-1.5 ${
                 viewMode === 'grid' ? 'active' : ''
@@ -395,6 +397,7 @@ export function RoutineView({
                   if (viewMode === 'grid') setViewMode('cards');
                 }}
                 aria-label={d.full}
+                aria-pressed={active}
                 className={`min-h-[38px] sm:min-h-[36px] rounded-[14px] sm:rounded-full px-1 sm:px-3 py-1.5 border transition-colors inline-flex items-center justify-center gap-1 ${
                   active
                     ? 'bg-[var(--brand-spine)] text-[#101218] border-[var(--brand-spine)] shadow-sm font-bold'
@@ -421,7 +424,7 @@ export function RoutineView({
             <button
               type="button"
               onClick={openCalendarModal}
-              className="spine-control !rounded-full px-3.5 py-1.5 text-xs font-bold text-[var(--brand-spine)] inline-flex items-center gap-1.5"
+              className="spine-control !rounded-full px-3.5 py-1.5 text-xs font-bold text-[var(--brand-text)] inline-flex items-center gap-1.5"
             >
               <Calendar className="h-3.5 w-3.5 shrink-0" />
               <span>Select Date</span>
@@ -430,6 +433,7 @@ export function RoutineView({
             {bunkPlan.items.length > 0 && subjects.length > 0 && (
               <button
                 type="button"
+                aria-expanded={showBunkPlanner}
                 onClick={() => setShowBunkPlanner((v) => !v)}
                 className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition-colors ${
                   showBunkPlanner

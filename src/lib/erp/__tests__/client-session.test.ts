@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { assertSafeCgcUrl, CookieJar } from '@/lib/erp/client';
+import {
+  assertSafeCgcUrl,
+  CookieJar,
+  isErpAuthRedirect,
+  isErpUpstreamOutage,
+  sanitizeInlineAvatarDataUrl,
+} from '@/lib/erp/client';
+import { getRecentWeekdayIsos } from '@/lib/attendance-math';
+import { safeExternalUrl } from '@/lib/format';
 import { logErpEvent } from '@/lib/erp/telemetry';
 
 describe('assertSafeCgcUrl & CookieJar security boundaries', () => {
@@ -93,5 +101,91 @@ describe('assertSafeCgcUrl & CookieJar security boundaries', () => {
 
     warnSpy.mockRestore();
     infoSpy.mockRestore();
+  });
+
+  it('isErpAuthRedirect ignores upstream 5xx/404 outages and detects true auth failures', () => {
+    const normalPage = '<html><body>Dashboard</body></html>';
+    for (const status of [500, 502, 503, 504, 404]) {
+      expect(
+        isErpAuthRedirect({
+          status,
+          url: 'https://student.cgc.ac.in/Dashboard.aspx',
+          text: normalPage,
+        }),
+      ).toBe(false);
+      expect(isErpUpstreamOutage({ status })).toBe(true);
+    }
+
+    expect(isErpUpstreamOutage({ status: 200 })).toBe(false);
+    expect(isErpUpstreamOutage({ status: 401 })).toBe(false);
+
+    expect(
+      isErpAuthRedirect({
+        status: 401,
+        url: 'https://student.cgc.ac.in/Dashboard.aspx',
+        text: normalPage,
+      }),
+    ).toBe(true);
+    expect(
+      isErpAuthRedirect({
+        status: 403,
+        url: 'https://student.cgc.ac.in/Dashboard.aspx',
+        text: normalPage,
+      }),
+    ).toBe(true);
+    expect(
+      isErpAuthRedirect({
+        status: 200,
+        url: 'https://login.cgc.ac.in/',
+        text: normalPage,
+      }),
+    ).toBe(true);
+    expect(
+      isErpAuthRedirect({
+        status: 200,
+        url: 'https://student.cgc.ac.in/Login.aspx',
+        text: normalPage,
+      }),
+    ).toBe(true);
+    expect(
+      isErpAuthRedirect({
+        status: 200,
+        url: 'https://student.cgc.ac.in/Dashboard.aspx',
+        text: '<input id="txtuser" /><input id="txtpass" />',
+      }),
+    ).toBe(true);
+  });
+
+  it('validates inline avatar data URLs and external HTTPS links strictly', () => {
+    const validJpg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+    const validPng = 'data:image/png;base64,iVBORw0KGgo=';
+    expect(sanitizeInlineAvatarDataUrl(validJpg)).toBe(validJpg);
+    expect(sanitizeInlineAvatarDataUrl(validPng)).toBe(validPng);
+    expect(sanitizeInlineAvatarDataUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBeNull();
+    expect(sanitizeInlineAvatarDataUrl('http://student.cgc.ac.in/a.jpg')).toBeNull();
+    expect(sanitizeInlineAvatarDataUrl('javascript:alert(1)')).toBeNull();
+    expect(sanitizeInlineAvatarDataUrl(`data:image/png;base64,${'A'.repeat(2 * 1024 * 1024)}`)).toBeNull();
+
+    expect(safeExternalUrl('https://student.cgc.ac.in/notice.pdf')).toBe(
+      'https://student.cgc.ac.in/notice.pdf',
+    );
+    expect(safeExternalUrl('http://student.cgc.ac.in/notice.pdf')).toBeNull();
+    expect(safeExternalUrl('javascript:alert(1)')).toBeNull();
+    expect(safeExternalUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
+  });
+
+  it('getRecentWeekdayIsos returns the last N non-Sunday dates in ascending order', () => {
+    // 2027-01-03 is a Sunday; should skip Sunday and return Thu, Fri, Sat
+    expect(getRecentWeekdayIsos('2027-01-03', 3)).toEqual([
+      '2026-12-31',
+      '2027-01-01',
+      '2027-01-02',
+    ]);
+    // 2027-01-05 is a Tuesday; should skip Sun 2027-01-03 and return Sat, Mon, Tue
+    expect(getRecentWeekdayIsos('2027-01-05', 3)).toEqual([
+      '2027-01-02',
+      '2027-01-04',
+      '2027-01-05',
+    ]);
   });
 });

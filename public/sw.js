@@ -1,4 +1,5 @@
-const CACHE_NAME = 'my-cgc-shell-v4';
+const CACHE_NAME = 'my-cgc-shell-v5';
+const MAX_STATIC_ENTRIES = 80;
 const NAV_TIMEOUT_MS = 1500;
 const APP_SHELL_ASSETS = [
   '/',
@@ -9,6 +10,19 @@ const APP_SHELL_ASSETS = [
   '/favicon.ico',
   '/manifest.webmanifest',
 ];
+
+async function trimStaticCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_STATIC_ENTRIES) return;
+    const excess = keys.length - MAX_STATIC_ENTRIES;
+    for (let i = 0; i < excess; i++) {
+      await cache.delete(keys[i]);
+    }
+  } catch {
+    // Ignore cache trim errors
+  }
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -98,7 +112,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static Next.js build assets, fonts, and icons: stale-while-revalidate / cache-first
+  // Immutable content-hashed Next.js chunks: strictly cache-first (no redundant background fetches)
+  if (url.pathname.startsWith('/_next/static/')) {
+    event.respondWith(
+      caches.match(req).then(async (cached) => {
+        if (cached) return cached;
+        const res = await fetch(req);
+        if (res.ok) {
+          const copy = res.clone();
+          caches
+            .open(CACHE_NAME)
+            .then(async (cache) => {
+              await cache.put(req, copy);
+              await trimStaticCache(cache);
+            })
+            .catch(() => null);
+        }
+        return res;
+      }),
+    );
+    return;
+  }
+
+  // Non-hashed static assets (icons, manifest): stale-while-revalidate with entry cap
   if (isStaticAsset(url.pathname)) {
     event.respondWith(
       caches.match(req, { ignoreSearch: true }).then((cached) => {
@@ -106,7 +142,13 @@ self.addEventListener('fetch', (event) => {
           .then((res) => {
             if (res.ok) {
               const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => null);
+              caches
+                .open(CACHE_NAME)
+                .then(async (cache) => {
+                  await cache.put(req, copy);
+                  await trimStaticCache(cache);
+                })
+                .catch(() => null);
             }
             return res;
           })

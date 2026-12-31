@@ -8,6 +8,7 @@ export function applyDocumentTheme(useDark: boolean): void {
   root.classList.add(useDark ? 'dark' : 'light');
 
   const color = useDark ? '#0B0E16' : '#EDF1F8';
+  root.style.backgroundColor = color;
   const metas = document.querySelectorAll('meta[name="theme-color"]');
   metas.forEach((meta) => {
     meta.setAttribute('content', color);

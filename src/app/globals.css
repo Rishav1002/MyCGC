@@ -48,6 +48,7 @@
   --pattern-ink: rgba(14, 17, 32, 0.06);
 
   --brand-spine: #F08A38;
+  --brand-text: #C2410C;
   --brand-deep: #E67E22;
   --brand-ink: #FFFFFF;
   --brand-soft: rgba(240, 138, 56, 0.14);
@@ -98,6 +99,7 @@ html.dark {
   --pattern-ink: rgba(255, 255, 255, 0.058);
 
   --brand-spine: #F08A38;
+  --brand-text: #F08A38;
   --brand-deep: #E67E22;
   --brand-ink: #FFFFFF;
   --brand-soft: rgba(240, 138, 56, 0.18);
@@ -805,7 +807,12 @@ input[type='password']::-ms-clear {
   .dock-pill-grid,
   .dock-pill-label,
   .animate-cred-shake,
-  .animate-error-in {
+  .animate-error-in,
+  .tour-modal-pop,
+  .tour-step-next,
+  .tour-step-prev,
+  .tour-curve-draw,
+  .animate-pulse {
     animation: none !important;
     transition: none !important;
     transform: none !important;

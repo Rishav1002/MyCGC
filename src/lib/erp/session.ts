@@ -7,7 +7,15 @@ import {
 import { NextResponse } from 'next/server';
 import type { SerializedCookie } from '@/lib/erp/client';
 import { logErpEvent } from '@/lib/erp/telemetry';
-import { isUpstashConfigured, redisDel, redisGet, redisSetEx } from '@/lib/redis';
+import { isUpstashConfigured, redisDel, redisGetResult, redisSetEx } from '@/lib/redis';
+
+export class SessionStoreUnavailableError extends Error {
+  status = 503;
+  constructor(message = 'Session service is temporarily unavailable. Please retry shortly.') {
+    super(message);
+    this.name = 'SessionStoreUnavailableError';
+  }
+}
 
 export const SESSION_COOKIE_NAME = 'my_cgc_session';
 const LEGACY_SESSION_COOKIE_NAME = 'cgc_mate_session';
@@ -171,9 +179,26 @@ function parseCookieHeader(header: string | null): Record<string, string> {
   return out;
 }
 
+export function parseOpaqueSessionIdFromRequest(req: Request): string | null {
+  const cookies = parseCookieHeader(req.headers.get('cookie'));
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (!cookieToken) return null;
+  const outer = unsealPayload(cookieToken);
+  if (outer && typeof outer.sid === 'string' && /^[A-Za-z0-9_-]{32,64}$/.test(outer.sid)) {
+    return outer.sid;
+  }
+  return null;
+}
+
+export async function revokeRedisSessionId(sid: string): Promise<void> {
+  if (!isUpstashConfigured() || !/^[A-Za-z0-9_-]{32,64}$/.test(sid)) return;
+  await redisDel(`${REDIS_SESSION_PREFIX}${sid}`);
+}
+
 /**
  * Reads the active ERP session strictly from the HttpOnly cookie (never headers/body).
  * Resolves Upstash-backed opaque session IDs when UPSTASH_REDIS_REST_* are configured.
+ * Throws `SessionStoreUnavailableError` (503) if Redis fails transiently so users aren't falsely logged out.
  */
 export async function readSessionFromRequest(req: Request): Promise<PortalSessionData | null> {
   const cookies = parseCookieHeader(req.headers.get('cookie'));
@@ -186,9 +211,12 @@ export async function readSessionFromRequest(req: Request): Promise<PortalSessio
   // Upstash-backed revocable session reference
   if (typeof outer.sid === 'string' && /^[A-Za-z0-9_-]{32,64}$/.test(outer.sid)) {
     if (!isUpstashConfigured()) return null;
-    const stored = await redisGet(`${REDIS_SESSION_PREFIX}${outer.sid}`);
-    if (!stored) return null;
-    const session = unsealSession(stored);
+    const stored = await redisGetResult(`${REDIS_SESSION_PREFIX}${outer.sid}`);
+    if (!stored.ok) {
+      throw new SessionStoreUnavailableError();
+    }
+    if (!stored.value) return null;
+    const session = unsealSession(stored.value);
     if (!session) return null;
     return { ...session, sessionId: outer.sid };
   }
@@ -243,6 +271,15 @@ export async function attachSessionCookie(
       sealSession(data),
     );
     if (!saved) {
+      if (process.env.NODE_ENV === 'production') {
+        logErpEvent({
+          route: 'session:redisSetEx',
+          status: 503,
+          errorCode: 'SESSION_STORE_UNAVAILABLE',
+          durationMs: 0,
+        });
+        throw new SessionStoreUnavailableError();
+      }
       logErpEvent({
         route: 'session:redisSetEx',
         status: 500,
@@ -293,6 +330,46 @@ export async function clearSessionCookie(res: NextResponse, req?: Request): Prom
       path: '/',
       maxAge: 0,
     });
+  }
+}
+
+export function sessionStoreUnavailableResponse(): NextResponse {
+  return NextResponse.json(
+    { error: 'Session service is temporarily unavailable. Please retry shortly.' },
+    {
+      status: 503,
+      headers: {
+        ...NO_STORE_HEADERS,
+        'Retry-After': '5',
+      },
+    },
+  );
+}
+
+/**
+ * Reads and parses a JSON request body while rejecting payloads exceeding `maxBytes`
+ * (checked via Content-Length and actual byte length) before calling `JSON.parse`.
+ */
+export async function readJsonBodyCapped(
+  req: Request,
+  maxBytes = 16 * 1024,
+): Promise<{ tooLarge: true } | { tooLarge: false; data: unknown }> {
+  const lenHeader = req.headers.get('content-length');
+  if (lenHeader) {
+    const parsedLen = Number(lenHeader);
+    if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+      return { tooLarge: true };
+    }
+  }
+  const text = await req.text().catch(() => '');
+  if (text.length > maxBytes || Buffer.byteLength(text, 'utf8') > maxBytes) {
+    return { tooLarge: true };
+  }
+  if (!text) return { tooLarge: false, data: null };
+  try {
+    return { tooLarge: false, data: JSON.parse(text) as unknown };
+  } catch {
+    return { tooLarge: false, data: null };
   }
 }
 

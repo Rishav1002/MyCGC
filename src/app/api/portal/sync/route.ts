@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import {
   assertSafeCgcUrl,
@@ -6,15 +7,22 @@ import {
   extractHiddenInputs,
   fetchWithJar,
   isErpAuthRedirect,
+  isErpUpstreamOutage,
   loginToCgcPortal,
+  sanitizeInlineAvatarDataUrl,
   withErpSession,
 } from '@/lib/erp/client';
 import {
   attachSessionCookie,
   expiredSessionResponse,
   NO_STORE_HEADERS,
+  parseOpaqueSessionIdFromRequest,
+  readJsonBodyCapped,
   readSessionFromRequest,
   resolveExplicitLoginCredentials,
+  revokeRedisSessionId,
+  SessionStoreUnavailableError,
+  sessionStoreUnavailableResponse,
   type PortalSessionData,
 } from '@/lib/erp/session';
 import { classifyErpError, logErpEvent } from '@/lib/erp/telemetry';
@@ -75,7 +83,7 @@ import type {
 export const maxDuration = 60;
 
 const BASE = 'https://student.cgc.ac.in';
-const RESULT_CRAWL_DEADLINE_MS = 38_000;
+const TOTAL_REQUEST_BUDGET_MS = 50_000;
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -105,31 +113,26 @@ function okJsonRes<T extends { status: number; url: string; text: string }>(res:
   return !res.text.trim().startsWith('<') ? res : null;
 }
 
-function toSemesterSet(raw: unknown): Set<string> {
-  const out = new Set<string>();
-  if (!Array.isArray(raw)) return out;
-  for (const item of raw) {
-    if (typeof item !== 'string') continue;
-    const norm = normalizeSemesterLabel(item);
-    if (norm) out.add(norm.toLowerCase());
-  }
-  return out;
-}
-
 export async function POST(req: Request) {
   const startedAt = Date.now();
+  const requestDeadlineMs = startedAt + TOTAL_REQUEST_BUDGET_MS;
   let syncModeForLog: 'quick' | 'full' | undefined;
   try {
-    const body = (await req.json().catch(() => null)) as {
+    const bodyRead = await readJsonBodyCapped(req, 16 * 1024);
+    if (bodyRead.tooLarge) {
+      return NextResponse.json(
+        { error: 'Request payload too large.' },
+        { status: 413, headers: NO_STORE_HEADERS },
+      );
+    }
+    const body = (bodyRead.data && typeof bodyRead.data === 'object'
+      ? bodyRead.data
+      : null) as {
       username?: unknown;
       password?: unknown;
       remember?: unknown;
       mode?: unknown;
-      knownResultSemesters?: unknown;
-      knownFinalSemesters?: unknown;
     } | null;
-    const knownResultSemesters = toSemesterSet(body?.knownResultSemesters);
-    const knownFinalSemesters = toSemesterSet(body?.knownFinalSemesters);
 
     const explicitCreds = resolveExplicitLoginCredentials(body);
     let existingSession: PortalSessionData | null = null;
@@ -147,12 +150,24 @@ export async function POST(req: Request) {
 
     if (explicitCreds) {
       const ip = getClientIp(req);
-      const loginRl = await checkRateLimit({
-        key: `login-cred:${ip}:${explicitCreds.username.toLowerCase()}`,
-        limit: 10,
-        windowSeconds: 900,
-      });
-      if (!loginRl.allowed) {
+      const userHash = createHash('sha256')
+        .update(explicitCreds.username.toLowerCase())
+        .digest('hex')
+        .slice(0, 16);
+      const [ipLoginRl, credLoginRl] = await Promise.all([
+        checkRateLimit({
+          key: `login-ip:${ip}`,
+          limit: 15,
+          windowSeconds: 900,
+        }),
+        checkRateLimit({
+          key: `login-cred:${ip}:${userHash}`,
+          limit: 10,
+          windowSeconds: 900,
+        }),
+      ]);
+      const blocked = !ipLoginRl.allowed ? ipLoginRl : !credLoginRl.allowed ? credLoginRl : null;
+      if (blocked) {
         logErpEvent({
           route: '/api/portal/sync',
           syncMode: 'full',
@@ -166,13 +181,17 @@ export async function POST(req: Request) {
             status: 429,
             headers: {
               ...NO_STORE_HEADERS,
-              'Retry-After': String(loginRl.retryAfterSeconds),
+              'Retry-After': String(blocked.retryAfterSeconds),
             },
           },
         );
       }
 
+      const oldSid = parseOpaqueSessionIdFromRequest(req);
       const loginResult = await loginToCgcPortal(explicitCreds.username, explicitCreds.password);
+      if (oldSid) {
+        await revokeRedisSessionId(oldSid).catch(() => null);
+      }
       jar = loginResult.jar;
       landingUrl = loginResult.landingUrl;
       studentId = explicitCreds.username;
@@ -183,6 +202,9 @@ export async function POST(req: Request) {
         landingUrl.includes('Dashboard') ? landingUrl : `${BASE}/Dashboard.aspx`,
         { headers: { Referer: 'https://login.cgc.ac.in/' } },
       );
+      if (isErpUpstreamOutage(dashRes)) {
+        throw new ErpError('CGC ERP is temporarily unavailable. Please try again shortly.', 503);
+      }
       if (isErpAuthRedirect(dashRes)) {
         throw new ErpError('CGC ERP dashboard did not load cleanly. Please retry.', 502);
       }
@@ -205,6 +227,9 @@ export async function POST(req: Request) {
         const res = await fetchWithJar(activeJar, `${BASE}/Dashboard.aspx`, {
           headers: { Referer: `${BASE}/Dashboard.aspx` },
         });
+        if (isErpUpstreamOutage(res)) {
+          throw new ErpError('CGC ERP is temporarily unavailable. Please try again shortly.', 503);
+        }
         return {
           result: { dashRes: res, activeJar },
           authExpired: isErpAuthRedirect(res),
@@ -328,8 +353,11 @@ export async function POST(req: Request) {
     const modMap = new Map<string, FetchResult>(settledModules.map((m) => [m.key, m.res]));
 
     const attRes = modMap.get('att') ?? null;
-    if (!attRes || isErpAuthRedirect(attRes)) {
-      if (!explicitLogin && (!attRes || isErpAuthRedirect(attRes))) {
+    if (!attRes || isErpUpstreamOutage(attRes)) {
+      throw new ErpError('CGC ERP is temporarily unavailable. Please try again shortly.', 503);
+    }
+    if (isErpAuthRedirect(attRes)) {
+      if (!explicitLogin) {
         logErpEvent({
           route: '/api/portal/sync',
           syncMode,
@@ -404,7 +432,7 @@ export async function POST(req: Request) {
       : Promise.resolve(null);
 
     // Fetch student photo only on explicit login / full sync if not embedded inline
-    let photoDataUrl = dash.profileBase64Img;
+    let photoDataUrl = sanitizeInlineAvatarDataUrl(dash.profileBase64Img);
     let safeAvatarUrl: string | null = null;
     if (syncMode === 'full' && !photoDataUrl && dash.headerAvatarSrc) {
       try {
@@ -553,14 +581,16 @@ export async function POST(req: Request) {
           if (nextInputs['__VIEWSTATE']) {
             ttInputs = nextInputs;
           }
-          absorbHtmlFaculty(dayRes.text);
-          const parsed = parseDailyTimeTable(
+          const parsed = parseDailyTimeTableVerified(
             dayRes.text,
             w.dayIndex,
             dayNames[w.dayIndex] ?? 'Monday',
+            w.isoDate,
           );
+          if (parsed.mismatch) continue;
+          absorbHtmlFaculty(dayRes.text);
           const lbl = formatDateMomentLl(w.isoDate);
-          allWeekDailySlots.push(...parsed.map((s) => ({ ...s, dateLabel: lbl })));
+          allWeekDailySlots.push(...parsed.slots.map((s) => ({ ...s, dateLabel: lbl })));
         }
       }
     }
@@ -596,17 +626,17 @@ export async function POST(req: Request) {
       const allResTabs = extractResultSemesterTabs(validResultsRes.text);
       for (const t of allResTabs) addResultSemester(t.semester);
       if (syncMode === 'full') {
+        // Always re-crawl inactive semester tabs on Full Sync (newest semester first)
+        // so newly published End-Sem or corrected marks on prior semesters are never missed.
         const semTabs = allResTabs
-          .filter((t) => {
-            if (t.isActive) return false;
-            const norm = normalizeSemesterLabel(t.semester).toLowerCase();
-            return !norm || !knownResultSemesters.has(norm);
-          })
+          .filter((t) => !t.isActive)
+          .sort((a, b) => getSemesterNumber(b.semester) - getSemesterNumber(a.semester))
           .slice(0, 12);
         let resInputs = extractHiddenInputs(validResultsRes.text);
         if (semTabs.length > 0 && resInputs['__VIEWSTATE']) {
+          const resultDeadlineMs = Math.min(startedAt + 24_000, requestDeadlineMs - 14_000);
           for (const tab of semTabs) {
-            if (Date.now() - startedAt > RESULT_CRAWL_DEADLINE_MS) break;
+            if (Date.now() > resultDeadlineMs) break;
             const form = new URLSearchParams();
             form.set('__EVENTTARGET', tab.eventTarget);
             form.set('__EVENTARGUMENT', tab.eventArg);
@@ -653,25 +683,37 @@ export async function POST(req: Request) {
     const { sidebarFaculties, ...academic } = parsedAcademicHome;
     const econtentNotes = validEcontentRes ? parseEcontentPage(validEcontentRes.text) : [];
 
-    // Bounded-concurrency (5 workers) subject detail fetches with 6.5s per-subject soft limit
+    // Bounded-concurrency (4 workers) subject detail fetches with leak-free per-request AbortController
     const detailTargets =
       syncMode === 'full'
         ? academic.subjects.filter((s) => s.detailUrl && s.detailUrl !== '#').slice(0, 24)
         : [];
+    const subjectDetailsDeadlineMs = requestDeadlineMs - 10_000;
 
     const subjectDetailResults = detailTargets.length
-      ? await mapWithConcurrency(detailTargets, 4, (sub) =>
-          Promise.race([
-            fetchWithJar(jar, sub.detailUrl, {
-              headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
-            })
-              .then((r) =>
-                isErpAuthRedirect(r) ? null : parseSubjectDetailsPage(r.text, sub.shortCode),
-              )
-              .catch(() => null),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
-          ]),
-        )
+      ? await mapWithConcurrency(detailTargets, 4, async (sub) => {
+          if (Date.now() > subjectDetailsDeadlineMs) return null;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          try {
+            const r = await fetchWithJar(
+              jar,
+              sub.detailUrl,
+              {
+                headers: { Referer: `${BASE}/AcademicDash/StudentUI/StudentHome.aspx` },
+              },
+              8,
+              undefined,
+              undefined,
+              controller.signal,
+            );
+            return isErpAuthRedirect(r) ? null : parseSubjectDetailsPage(r.text, sub.shortCode);
+          } catch {
+            return null;
+          } finally {
+            clearTimeout(timer);
+          }
+        })
       : [];
     const settledDetailsCount = subjectDetailResults.filter(Boolean).length;
 
@@ -935,17 +977,17 @@ export async function POST(req: Request) {
       const allFrTargets = extractFinalResultPostbackTargets(validFinalResultRes.text);
       for (const tgt of allFrTargets) addResultSemester(tgt.semester);
       if (syncMode === 'full') {
+        // Always re-crawl inactive Final Result postback targets on Full Sync (newest semester first)
+        // so newly published provisional results or corrected grades update immediately.
         const frTargets = allFrTargets
-          .filter((t) => {
-            if (t.isActive) return false;
-            const norm = normalizeSemesterLabel(t.semester).toLowerCase();
-            return !norm || !knownFinalSemesters.has(norm);
-          })
+          .filter((t) => !t.isActive)
+          .sort((a, b) => getSemesterNumber(b.semester) - getSemesterNumber(a.semester))
           .slice(0, 12);
         let frInputs = extractHiddenInputs(validFinalResultRes.text);
         if (frTargets.length > 0 && frInputs['__VIEWSTATE']) {
+          const finalDeadlineMs = requestDeadlineMs - 4_000;
           for (const tgt of frTargets) {
-            if (Date.now() - startedAt > RESULT_CRAWL_DEADLINE_MS) break;
+            if (Date.now() > finalDeadlineMs) break;
             const form = new URLSearchParams();
             form.set('__EVENTTARGET', tgt.target);
             form.set('__EVENTARGUMENT', tgt.kind === 'postback' ? tgt.value : '');
@@ -985,7 +1027,9 @@ export async function POST(req: Request) {
       weeklyRoutine: syncMode === 'full' && (Boolean(validWeekTtRes) || enrichedWeekly.length > 0),
       dailyRoutine: Boolean(validDailyTtRes),
       profile: syncMode === 'full' && Boolean(validProfileRes),
-      fees: syncMode === 'full' && Boolean(validFeesPendingRes && validFeesPaidRes),
+      fees: syncMode === 'full' && Boolean(validFeesPendingRes || validFeesPaidRes),
+      feesPending: syncMode === 'full' && Boolean(validFeesPendingRes),
+      feesPaid: syncMode === 'full' && Boolean(validFeesPaidRes),
       results: syncMode === 'full' && Boolean(validResultsRes),
       exams: syncMode === 'full' && Boolean(validExamRes),
       notices: syncMode === 'full' && Boolean(validNoticesRes),
@@ -1050,7 +1094,7 @@ export async function POST(req: Request) {
           cookies: jar.serialize(),
           issuedAt: explicitLogin ? Date.now() : (existingSession?.issuedAt ?? Date.now()),
           remember: rememberSession,
-          sessionId: existingSession?.sessionId,
+          sessionId: explicitLogin ? undefined : existingSession?.sessionId,
         },
         req,
       );
@@ -1064,6 +1108,16 @@ export async function POST(req: Request) {
     });
     return res;
   } catch (err) {
+    if (err instanceof SessionStoreUnavailableError) {
+      logErpEvent({
+        route: '/api/portal/sync',
+        syncMode: syncModeForLog,
+        status: 503,
+        errorCode: 'SESSION_STORE_UNAVAILABLE',
+        durationMs: Date.now() - startedAt,
+      });
+      return sessionStoreUnavailableResponse();
+    }
     const status = err instanceof ErpError ? err.status : 500;
     logErpEvent({
       route: '/api/portal/sync',

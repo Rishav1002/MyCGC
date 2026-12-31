@@ -4,13 +4,45 @@ import { applySecurityHeaders } from '@/lib/security-headers';
 
 const SESSION_COOKIE_NAME = 'my_cgc_session';
 
+async function shortCookieHash(raw: string): Promise<string> {
+  const bytes = new TextEncoder().encode(raw);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest).slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 function getExpectedOriginInfo(req: NextRequest): {
   hosts: Set<string>;
   origins: Set<string>;
+  strictEnvAllowlist: boolean;
 } {
   const hosts = new Set<string>();
   const origins = new Set<string>();
   const isProd = process.env.NODE_ENV === 'production';
+
+  const allowedOriginEnv = process.env.ALLOWED_ORIGIN?.trim();
+  const vercelProdHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+
+  if (isProd && allowedOriginEnv) {
+    try {
+      const envUrl = new URL(allowedOriginEnv);
+      hosts.add(envUrl.host.toLowerCase());
+      origins.add(envUrl.origin.toLowerCase());
+    } catch {
+      // Ignore malformed env override
+    }
+    if (vercelProdHost) {
+      const cleanHost = vercelProdHost.replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase();
+      if (cleanHost) {
+        hosts.add(cleanHost);
+        origins.add(`https://${cleanHost}`);
+      }
+    }
+    if (origins.size > 0) {
+      return { hosts, origins, strictEnvAllowlist: true };
+    }
+  }
 
   const addHost = (rawHost: string | undefined) => {
     const h = rawHost?.trim().toLowerCase();
@@ -35,7 +67,6 @@ function getExpectedOriginInfo(req: NextRequest): {
     // Ignore invalid request URL
   }
 
-  const allowedOriginEnv = process.env.ALLOWED_ORIGIN?.trim();
   if (allowedOriginEnv) {
     try {
       const envUrl = new URL(allowedOriginEnv);
@@ -46,7 +77,7 @@ function getExpectedOriginInfo(req: NextRequest): {
     }
   }
 
-  return { hosts, origins };
+  return { hosts, origins, strictEnvAllowlist: false };
 }
 
 function isSameOriginRequest(req: NextRequest): boolean {
@@ -96,22 +127,54 @@ export async function middleware(req: NextRequest) {
 
     if (pathname !== '/api/portal/logout') {
       const ip = getClientIp(req);
-      const hasSessionCookie = Boolean(req.cookies.get(SESSION_COOKIE_NAME)?.value);
+      const sessionCookieVal = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+      const hasSessionCookie = Boolean(sessionCookieVal);
       const isAuthCheck = pathname === '/api/portal/sync' || pathname === '/api/portal/verify';
 
-      const rl = await checkRateLimit(
-        !hasSessionCookie && isAuthCheck && req.method === 'POST'
-          ? { key: `login:${ip}`, limit: 10, windowSeconds: 900 }
-          : { key: `api:${ip}`, limit: 30, windowSeconds: 60 },
-      );
-
-      if (!rl.allowed) {
-        const res = NextResponse.json(
-          { error: 'Too many requests. Please wait a moment and try again.' },
-          { status: 429 },
-        );
-        res.headers.set('Retry-After', String(rl.retryAfterSeconds));
-        return applySecurityHeaders(res);
+      if (!hasSessionCookie && isAuthCheck && req.method === 'POST') {
+        const rl = await checkRateLimit({
+          key: `login:${ip}`,
+          limit: 10,
+          windowSeconds: 900,
+        });
+        if (!rl.allowed) {
+          const res = NextResponse.json(
+            { error: 'Too many requests. Please wait a moment and try again.' },
+            { status: 429 },
+          );
+          res.headers.set('Retry-After', String(rl.retryAfterSeconds));
+          return applySecurityHeaders(res);
+        }
+      } else if (sessionCookieVal) {
+        // Key authenticated requests by hashed session cookie + coarser shared-NAT IP ceiling
+        const sessHash = await shortCookieHash(sessionCookieVal);
+        const [sessRl, ipRl] = await Promise.all([
+          checkRateLimit({ key: `api:s:${sessHash}`, limit: 45, windowSeconds: 60 }),
+          checkRateLimit({ key: `api:ip:${ip}`, limit: 120, windowSeconds: 60 }),
+        ]);
+        const blocked = !sessRl.allowed ? sessRl : !ipRl.allowed ? ipRl : null;
+        if (blocked) {
+          const res = NextResponse.json(
+            { error: 'Too many requests. Please wait a moment and try again.' },
+            { status: 429 },
+          );
+          res.headers.set('Retry-After', String(blocked.retryAfterSeconds));
+          return applySecurityHeaders(res);
+        }
+      } else {
+        const rl = await checkRateLimit({
+          key: `api:${ip}`,
+          limit: 30,
+          windowSeconds: 60,
+        });
+        if (!rl.allowed) {
+          const res = NextResponse.json(
+            { error: 'Too many requests. Please wait a moment and try again.' },
+            { status: 429 },
+          );
+          res.headers.set('Retry-After', String(rl.retryAfterSeconds));
+          return applySecurityHeaders(res);
+        }
       }
     }
   }

@@ -461,6 +461,7 @@ export function AcademicPanel({ snapshot }: { snapshot: PortalSnapshot }) {
           >
             <button
               type="button"
+              aria-pressed={acadTab === 'syllabus'}
               onClick={() => setAcadTab('syllabus')}
               className={`spine-seg-btn !px-3.5 !py-1.5 whitespace-nowrap !text-xs !font-bold ${
                 acadTab === 'syllabus' ? 'active' : ''
@@ -470,6 +471,7 @@ export function AcademicPanel({ snapshot }: { snapshot: PortalSnapshot }) {
             </button>
             <button
               type="button"
+              aria-pressed={acadTab === 'assignments'}
               onClick={() => setAcadTab('assignments')}
               className={`spine-seg-btn !px-3.5 !py-1.5 whitespace-nowrap !text-xs !font-bold ${
                 acadTab === 'assignments' ? 'active' : ''
@@ -542,11 +544,20 @@ export function AcademicPanel({ snapshot }: { snapshot: PortalSnapshot }) {
             className="rounded-full h-9 appearance-none bg-[var(--bg-inset)] border border-[var(--border-rule)] pl-3.5 pr-8 text-xs font-bold text-[var(--text-ink)] tnum cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 focus:border-[#F08A38]"
           >
             {availableSemesters.map((sem) => (
-              <option key={sem} value={sem}>
+              <option
+                key={sem}
+                value={sem}
+                className="bg-[var(--bg-paper-solid)] text-[var(--text-ink)]"
+              >
                 {sem}
               </option>
             ))}
-            <option value="ALL">All Semesters</option>
+            <option
+              value="ALL"
+              className="bg-[var(--bg-paper-solid)] text-[var(--text-ink)]"
+            >
+              All Semesters
+            </option>
           </select>
           <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-mute)]" />
         </div>

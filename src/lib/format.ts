@@ -271,3 +271,14 @@ export function formatPct(value: number, maxDecimals = 2): string {
   const rounded = Math.round((value + Number.EPSILON) * factor) / factor;
   return String(rounded);
 }
+
+/** Validates untrusted external URLs strictly for HTTPS links (blocks http, javascript, data). */
+export function safeExternalUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}

@@ -60,7 +60,7 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
             type="button"
             onClick={onClose}
             aria-label="Close privacy and legal sheet"
-            className="w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] shrink-0"
+            className="relative w-8 h-8 rounded-full spine-inset border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] shrink-0 before:content-[''] before:absolute before:-inset-2"
           >
             <X className="w-4 h-4" />
           </button>
@@ -92,7 +92,9 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
               <p className="text-[11.5px] leading-relaxed text-[var(--text-mute)]">
                 Your session stays protected inside an encrypted, browser-only cookie for up to 30
                 days so you stay signed in—never readable by page scripts or saved in local
-                storage.
+                storage. When &ldquo;Keep me signed in&rdquo; is enabled, session credentials are
+                stored encrypted (AES-256-GCM) in Redis for up to 30 days solely to refresh expired
+                ERP sessions and are deleted immediately when you tap Log Out.
               </p>
             </div>
 
@@ -122,7 +124,7 @@ export function LegalPrivacySheet({ open, onClose }: LegalPrivacySheetProps) {
                 href="https://student.cgc.ac.in"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-0.5 font-semibold text-[var(--brand-spine)] hover:underline"
+                className="inline-flex items-center gap-0.5 font-semibold text-[var(--brand-text)] hover:underline"
               >
                 student.cgc.ac.in
                 <ExternalLink className="h-3 w-3" />

@@ -149,6 +149,7 @@ export function PortalShell() {
     fetchSingleDateLog,
     handleVerifyPortal,
     clearSyncBanner,
+    cancelSync,
   } = usePortalSync({
     snapshot,
     setSnapshot,
@@ -171,6 +172,7 @@ export function PortalShell() {
   });
 
   const exitDemoMode = useCallback(() => {
+    logoutInFlightRef.current = false;
     try {
       sessionStorage.removeItem('my_cgc_demo_mode');
     } catch {
@@ -182,11 +184,13 @@ export function PortalShell() {
 
   const handleLogout = useCallback(async () => {
     if (logoutInFlightRef.current) return;
-    logoutInFlightRef.current = true;
     if (snapshot?.mode === 'demo') {
+      cancelSync();
       exitDemoMode();
       return;
     }
+    logoutInFlightRef.current = true;
+    cancelSync();
     try {
       await fetch('/api/portal/logout', {
         method: 'POST',
@@ -198,7 +202,7 @@ export function PortalShell() {
     } catch {
       logoutInFlightRef.current = false;
     }
-  }, [exitDemoMode, router, snapshot?.mode]);
+  }, [cancelSync, exitDemoMode, router, snapshot?.mode]);
 
   useEffect(() => {
     const expectedTitle = `My CGC - ${getNavPageTitle(activePage)}`;
