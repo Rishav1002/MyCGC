@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeAttendanceStats,
+  computeElapsedAttendanceDays,
   deriveSubjectsAndTrend,
   getSemesterNumber,
   hasEndSemExamsFinished,
@@ -359,5 +360,18 @@ describe('attendance-math calculations and faculty sanitization', () => {
       expect(getSemesterNumber(`SEM ${rom}`)).toBe(expected);
       expect(normalizeSemesterLabel(`SEM ${rom}`)).toBe(`Sem ${expected}`);
     });
+  });
+
+  it('computeElapsedAttendanceDays counts inclusively from the first recorded lecture day', () => {
+    expect(computeElapsedAttendanceDays([], '2026-12-31')).toBe(0);
+    expect(computeElapsedAttendanceDays(['2026-12-31'], '2026-12-31')).toBe(1);
+    // First lecture Aug 18 to Dec 31 = 136 days inclusive (not inflated by Jul 15 semesterStart)
+    expect(computeElapsedAttendanceDays(['2026-08-18', '2026-12-30'], '2026-12-31')).toBe(136);
+    // Out-of-order dates + duplicate date entries
+    expect(
+      computeElapsedAttendanceDays(['2026-12-20', '2026-12-10', '2026-12-10'], '2026-12-20'),
+    ).toBe(11);
+    // Future-dated log guard falls back to unique lecture-day count
+    expect(computeElapsedAttendanceDays(['2027-01-10', '2027-01-11'], '2027-01-01')).toBe(2);
   });
 });

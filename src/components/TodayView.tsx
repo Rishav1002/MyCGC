@@ -30,7 +30,6 @@ import {
 import {
   detectSlashDateOrder,
   formatDateDdMmYyyy,
-  formatFeeType,
   formatPct,
   toTitleCase,
 } from '@/lib/format';
@@ -191,38 +190,40 @@ export function TodayView({
 
   return (
     <div className="space-y-5">
-      {/* Hideable Alert Banner */}
+      {/* Hideable Alert Banner (Single-Line A1 Clean Minimal) */}
       {settings.showFeeAlert && (pendingAmount > 0 || belowGoalSubjects.length > 0) && (
-        <div className="spine-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: 'var(--status-warn)' }} />
-            <div className="text-xs text-[var(--text-secondary)] min-w-0">
-              {pendingAmount > 0 ? (
-                <span>
-                  <strong className="text-[var(--text-ink)] tnum">
-                    ₹{pendingAmount.toLocaleString('en-IN')} due
-                  </strong>{' '}
-                  ({pendingFees.map((f) => formatFeeType(f.feeType)).join(', ')})
-                </span>
-              ) : (
-                <span>
-                  <strong className="text-[var(--text-ink)]">
-                    {belowGoalSubjects.length} below {settings.attendanceGoal}%:
-                  </strong>{' '}
-                  {belowGoalSubjects
-                    .slice(0, 3)
-                    .map((s) => `${s.shortCode} ${formatPct(s.portalPct)}%`)
-                    .join(', ')}
-                </span>
-              )}
-            </div>
+        <div className="spine-card px-4 py-2.5 flex flex-nowrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertTriangle
+              className="h-4 w-4 shrink-0"
+              style={{ color: 'var(--status-warn)' }}
+              aria-hidden="true"
+            />
+            {pendingAmount > 0 ? (
+              <span className="text-xs sm:text-[13px] truncate whitespace-nowrap">
+                <strong className="font-bold text-[var(--text-ink)] tnum">
+                  ₹{pendingAmount.toLocaleString('en-IN')}
+                </strong>{' '}
+                <span className="font-medium text-[var(--text-mute)]">due</span>
+              </span>
+            ) : (
+              <span className="text-xs sm:text-[13px] text-[var(--text-secondary)] truncate whitespace-nowrap">
+                <strong className="font-bold text-[var(--text-ink)]">
+                  {belowGoalSubjects.length} below {settings.attendanceGoal}%:
+                </strong>{' '}
+                {belowGoalSubjects
+                  .slice(0, 3)
+                  .map((s) => `${s.shortCode} ${formatPct(s.portalPct)}%`)
+                  .join(', ')}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onNavigate(pendingAmount > 0 ? 'fees' : 'attendance')}
-              className="spine-control px-3 py-1.5 text-xs font-semibold text-[var(--text-ink)]"
+              className="spine-control h-8 px-3.5 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center justify-center cursor-pointer"
             >
               {pendingAmount > 0 ? 'Fees' : 'Attend'}
             </button>
@@ -230,9 +231,9 @@ export function TodayView({
               type="button"
               onClick={onDismissFeeAlert}
               aria-label="Dismiss alert"
-              className="spine-control h-8 w-8 flex items-center justify-center text-[var(--text-mute)]"
+              className="relative spine-control h-8 w-8 flex items-center justify-center text-[var(--text-mute)] hover:text-[var(--text-ink)] cursor-pointer before:content-[''] before:absolute before:-inset-1.5"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>

@@ -872,3 +872,27 @@ export function getRecentWeekdayIsos(todayIso: string, count = 3): string[] {
   }
   return out.reverse();
 }
+
+/**
+ * Computes inclusive calendar days from the earliest recorded lecture day up to
+ * `endIso` (e.g., today for Live mode or yesterday for ERP mode). Returns 0 when
+ * no valid lecture dates exist.
+ */
+export function computeElapsedAttendanceDays(
+  activeLogDates: string[],
+  endIso: string,
+): number {
+  const uniqueSorted = Array.from(
+    new Set(activeLogDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))),
+  ).sort();
+  if (uniqueSorted.length === 0) return 0;
+
+  const firstLectureIso = uniqueSorted[0];
+  const startMs = new Date(`${firstLectureIso}T12:00:00`).getTime();
+  const endMs = new Date(`${endIso}T12:00:00`).getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
+    return uniqueSorted.length;
+  }
+  const days = Math.round((endMs - startMs) / 86400000) + 1;
+  return Math.max(uniqueSorted.length, days);
+}

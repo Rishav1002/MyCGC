@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import {
   computeAttendanceStats,
+  computeElapsedAttendanceDays,
   countMissingDates,
   normalizeLectureKind,
   toLocalIsoDate,
@@ -48,35 +49,42 @@ export function AttendanceView({
   animateKey,
 }: AttendanceViewProps) {
   const todayIso = useMemo(() => toLocalIsoDate(), []);
+  const yesterdayIso = useMemo(() => {
+    const d = new Date(`${todayIso}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return todayIso;
+    d.setDate(d.getDate() - 1);
+    return toLocalIsoDate(d);
+  }, [todayIso]);
 
-  const activeLogDates = useMemo(
+  // Filter active lecture days strictly to current semester so prior-semester keys never skew start date
+  const activeLogDatesAsc = useMemo(
     () =>
       Object.keys(snapshot.dateLogs)
-        .filter((d) =>
-          (snapshot.dateLogs[d] ?? []).some(
-            (l) => l.status === 'Present' || l.status === 'Absent',
-          ),
+        .filter(
+          (d) =>
+            (!semesterStart || d >= semesterStart) &&
+            (snapshot.dateLogs[d] ?? []).some(
+              (l) => l.status === 'Present' || l.status === 'Absent',
+            ),
         )
-        .sort()
-        .reverse(),
-    [snapshot.dateLogs],
+        .sort(),
+    [snapshot.dateLogs, semesterStart],
   );
 
-  // Total days elapsed from semesterStart (or earliest log date if earlier) to today
-  const totalDaysElapsed = useMemo(() => {
-    const earliestLog = activeLogDates[activeLogDates.length - 1];
-    const startIso =
-      earliestLog && (!semesterStart || earliestLog < semesterStart)
-        ? earliestLog
-        : semesterStart || earliestLog || todayIso;
+  const erpLogDatesAsc = useMemo(
+    () => activeLogDatesAsc.filter((d) => d < todayIso),
+    [activeLogDatesAsc, todayIso],
+  );
 
-    const startMs = new Date(`${startIso}T12:00:00`).getTime();
-    const endMs = new Date(`${todayIso}T12:00:00`).getTime();
-    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
-      return Math.max(1, activeLogDates.length);
-    }
-    return Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
-  }, [activeLogDates, semesterStart, todayIso]);
+  const totalDaysElapsed = useMemo(
+    () => computeElapsedAttendanceDays(activeLogDatesAsc, todayIso),
+    [activeLogDatesAsc, todayIso],
+  );
+
+  const erpDaysElapsed = useMemo(
+    () => computeElapsedAttendanceDays(erpLogDatesAsc, yesterdayIso),
+    [erpLogDatesAsc, yesterdayIso],
+  );
 
   const [focusedCode, setFocusedCode] = useState<string | null>(null);
   const [dataSource, setDataSource] = useState<'live' | 'erp'>('live');
@@ -135,15 +143,15 @@ export function AttendanceView({
     dataSource === 'erp'
       ? Math.max(0, overallTotal - todayAdjustments.t)
       : overallTotal;
-  const sourceDaysElapsed =
-    dataSource === 'erp' ? Math.max(0, totalDaysElapsed - 1) : totalDaysElapsed;
+  const sourceDaysElapsed = dataSource === 'erp' ? erpDaysElapsed : totalDaysElapsed;
   const sourceDaysHeld =
-    dataSource === 'erp'
-      ? activeLogDates.filter((d) => d < todayIso).length
-      : activeLogDates.length;
+    dataSource === 'erp' ? erpLogDatesAsc.length : activeLogDatesAsc.length;
 
   const baseOverallPresent = sourcePresent;
   const baseOverallTotal = sourceTotal;
+
+  const simActive = dataSource === 'live' && simTotals.active;
+  const hasOverallBaseline = baseOverallTotal > 0 || snapshot.overallPortalPct > 0;
 
   const baseOverallPct =
     dataSource === 'erp'
@@ -152,18 +160,27 @@ export function AttendanceView({
         ? (baseOverallPresent / baseOverallTotal) * 100
         : snapshot.overallPortalPct;
 
-  const simFallbackTotal = baseOverallTotal > 0 ? baseOverallTotal : 450;
+  const simFallbackTotal =
+    baseOverallTotal > 0
+      ? baseOverallTotal
+      : snapshot.overallPortalPct > 0
+        ? 450
+        : 0;
   const simFallbackPresent =
     baseOverallTotal > 0
       ? baseOverallPresent
-      : Math.round((snapshot.overallPortalPct / 100) * simFallbackTotal);
+      : snapshot.overallPortalPct > 0
+        ? Math.round((snapshot.overallPortalPct / 100) * 450)
+        : 0;
 
-  const effectivePresent = baseOverallPresent + simTotals.addP;
-  const effectiveTotal = baseOverallTotal + simTotals.addP + simTotals.addA;
+  const effectivePresent = simActive ? baseOverallPresent + simTotals.addP : baseOverallPresent;
+  const effectiveTotal = simActive
+    ? baseOverallTotal + simTotals.addP + simTotals.addA
+    : baseOverallTotal;
   const effectiveOverallPct =
-    dataSource === 'erp' && !simTotals.active
+    dataSource === 'erp'
       ? snapshot.overallPortalPct
-      : simTotals.active
+      : simActive && simFallbackTotal > 0
         ? ((simFallbackPresent + simTotals.addP) /
             (simFallbackTotal + simTotals.addP + simTotals.addA)) *
           100
@@ -173,12 +190,12 @@ export function AttendanceView({
             : snapshot.overallPortalPct
           : snapshot.overallPortalPct;
 
-  const simDeltaPct = simTotals.active ? effectiveOverallPct - baseOverallPct : 0;
+  const simDeltaPct = simActive && hasOverallBaseline ? effectiveOverallPct - baseOverallPct : 0;
 
   const overallStats =
-    dataSource === 'erp' && !simTotals.active
+    dataSource === 'erp'
       ? {
-          ...computeAttendanceStats(effectivePresent, effectiveTotal, goalPct),
+          ...computeAttendanceStats(baseOverallPresent, baseOverallTotal, goalPct),
           pct: snapshot.overallPortalPct,
           status: (snapshot.overallPortalPct >= goalPct + 5
             ? 'safe'
@@ -186,7 +203,7 @@ export function AttendanceView({
               ? 'warning'
               : 'critical') as 'safe' | 'warning' | 'critical',
         }
-      : fullHistorySynced || simTotals.active
+      : fullHistorySynced || simActive
         ? computeAttendanceStats(effectivePresent, effectiveTotal, goalPct)
         : {
             pct: snapshot.overallPortalPct,
@@ -237,8 +254,8 @@ export function AttendanceView({
 
   return (
     <div className="space-y-6">
-      {/* Sticky Top What-If Morph Strip */}
-      {simTotals.active && (
+      {/* Sticky Top What-If Morph Strip (Live mode only) */}
+      {simActive && hasOverallBaseline && (
         <div
           role="region"
           aria-label="Live simulated attendance"
@@ -298,7 +315,7 @@ export function AttendanceView({
           <div className="flex-1 xl:flex-initial min-w-0 flex flex-col items-end xl:items-start text-right xl:text-left space-y-2.5 sm:space-y-3">
             <h2 className="text-xl sm:text-2xl xl:text-xl font-extrabold font-display text-[var(--text-ink)] leading-tight tracking-tight">
               {overallStats.pct >= goalPct ? (
-                fullHistorySynced || simTotals.active ? (
+                fullHistorySynced || simActive ? (
                   <>
                     Safe to miss{' '}
                     <CountUp
@@ -311,7 +328,7 @@ export function AttendanceView({
                 ) : (
                   `Above ${goalPct}% goal`
                 )
-              ) : fullHistorySynced || simTotals.active ? (
+              ) : fullHistorySynced || simActive ? (
                 goalPct >= 100 ? (
                   <>
                     <CountUp
@@ -363,7 +380,7 @@ export function AttendanceView({
                 Goal {goalPct}%
               </span>
 
-              {simTotals.active && (
+              {simActive && (
                 <span className="rounded-full px-3 py-1 text-xs font-semibold tnum bg-[var(--brand-soft)] text-[var(--brand-text)]">
                   +{simTotals.addP}P / +{simTotals.addA}A
                 </span>
@@ -377,7 +394,7 @@ export function AttendanceView({
           <div className="spine-inset p-3.5 text-center border border-[var(--border-rule)]">
             <div className="text-[11px] font-medium text-[var(--text-mute)]">Attended</div>
             <div className="mt-1 text-xl font-bold font-display tnum" style={{ color: 'var(--status-safe)' }}>
-              {fullHistorySynced || simTotals.active ? (
+              {fullHistorySynced || simActive ? (
                 <CountUp value={effectivePresent} replayKey={animateKey} />
               ) : (
                 '—'
@@ -387,7 +404,7 @@ export function AttendanceView({
           <div className="spine-inset p-3.5 text-center border border-[var(--border-rule)]">
             <div className="text-[11px] font-medium text-[var(--text-mute)]">Missed</div>
             <div className="mt-1 text-xl font-bold font-display tnum" style={{ color: 'var(--status-risk)' }}>
-              {fullHistorySynced || simTotals.active ? (
+              {fullHistorySynced || simActive ? (
                 <CountUp
                   value={Math.max(0, effectiveTotal - effectivePresent)}
                   replayKey={animateKey}
@@ -400,7 +417,7 @@ export function AttendanceView({
           <div className="spine-inset p-3.5 text-center border border-[var(--border-rule)]">
             <div className="text-[11px] font-medium text-[var(--text-mute)]">Held</div>
             <div className="mt-1 text-xl font-bold font-display tnum text-[var(--text-ink)]">
-              {fullHistorySynced || simTotals.active ? (
+              {fullHistorySynced || simActive ? (
                 <CountUp value={effectiveTotal} replayKey={animateKey} />
               ) : (
                 '—'
@@ -469,6 +486,7 @@ export function AttendanceView({
                 highlighted={focusedCode === sub.shortCode}
                 useFullCounts={fullHistorySynced}
                 preferPortalPct={dataSource === 'erp'}
+                hideWhatIf={dataSource === 'erp'}
                 facultyBySubject={snapshot.facultyBySubject}
                 overallPresent={sourcePresent}
                 overallTotal={sourceTotal}

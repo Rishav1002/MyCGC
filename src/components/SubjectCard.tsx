@@ -1,8 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown, Minus, Plus, RotateCcw, SlidersHorizontal, User } from 'lucide-react';
-import { computeAttendanceStats, formatFacultyDisplayName, isFullFacultyName, sanitizeFacultyName } from '@/lib/attendance-math';
+import { ChevronDown, Minus, Plus, SlidersHorizontal, User } from 'lucide-react';
+import {
+  computeAttendanceStats,
+  formatFacultyDisplayName,
+  isFullFacultyName,
+  sanitizeFacultyName,
+} from '@/lib/attendance-math';
 import { formatPct, toTitleCase } from '@/lib/format';
 import type { AttendanceStatus, SubjectAttendance } from '@/types/portal';
 
@@ -36,12 +41,24 @@ function statusMeta(status: AttendanceStatus): {
   };
 }
 
+function deltaColor(delta: number): string {
+  if (delta > 0.005) return 'var(--status-safe)';
+  if (delta < -0.005) return 'var(--status-risk)';
+  return 'var(--text-mute)';
+}
+
+function formatSignedDelta(delta: number): string {
+  if (Math.abs(delta) <= 0.005) return '0%';
+  return `${delta > 0 ? '+' : ''}${formatPct(delta)}%`;
+}
+
 interface SubjectCardProps {
   subject: SubjectAttendance;
   goalPct: number;
   highlighted?: boolean;
   useFullCounts?: boolean;
   preferPortalPct?: boolean;
+  hideWhatIf?: boolean;
   facultyBySubject?: Record<string, string>;
   overallPresent?: number;
   overallTotal?: number;
@@ -54,7 +71,8 @@ interface SubjectCardProps {
 /**
  * Neutral 26px Squircle Subject Card:
  * - No per-subject color coding; full subject name leads the card
- * - 2-decimal precision, animated goal meter, counts, concise advice, and What-If simulator
+ * - Live mode: S2 Before -> After strip + header Reset inside What-If
+ * - ERP mode (`hideWhatIf`): pure ERP stats, lecture counts, zero simulation bleed-through
  */
 export function SubjectCard({
   subject,
@@ -62,6 +80,7 @@ export function SubjectCard({
   highlighted = false,
   useFullCounts = true,
   preferPortalPct = false,
+  hideWhatIf = false,
   facultyBySubject,
   overallPresent = 0,
   overallTotal = 0,
@@ -71,8 +90,10 @@ export function SubjectCard({
 }: SubjectCardProps) {
   const [simOpen, setSimOpen] = useState(false);
   const [localDelta, setLocalDelta] = useState({ p: 0, a: 0 });
-  const addPresent = onSimDelta ? (simDelta?.p ?? 0) : localDelta.p;
-  const addAbsent = onSimDelta ? (simDelta?.a ?? 0) : localDelta.a;
+  const rawAddPresent = onSimDelta ? (simDelta?.p ?? 0) : localDelta.p;
+  const rawAddAbsent = onSimDelta ? (simDelta?.a ?? 0) : localDelta.a;
+  const addPresent = hideWhatIf ? 0 : rawAddPresent;
+  const addAbsent = hideWhatIf ? 0 : rawAddAbsent;
 
   const hasExactCounts = useFullCounts && subject.total > 0;
   const estTotal = hasExactCounts ? subject.total : 30;
@@ -101,19 +122,31 @@ export function SubjectCard({
   const simPresent = estPresent + addPresent;
   const simTotal = estTotal + addPresent + addAbsent;
   const simStats = computeAttendanceStats(simPresent, simTotal, goalPct);
-  const isModified = addPresent > 0 || addAbsent > 0;
+  const isModified = !hideWhatIf && (addPresent > 0 || addAbsent > 0);
   const activeStats = isModified ? simStats : baseStats;
   const badge = statusMeta(activeStats.status);
 
-  const baseOverallTotal = useFullCounts && overallTotal > 0 ? overallTotal : 450;
+  // Use real overall counts whenever overallTotal > 0; never divide against a fake 0/450 baseline
+  const hasOverallBaseline = overallTotal > 0 || overallPortalPct > 0;
+  const baseOverallTotal =
+    overallTotal > 0 ? overallTotal : overallPortalPct > 0 ? 450 : 0;
   const baseOverallPresent =
-    useFullCounts && overallTotal > 0
+    overallTotal > 0
       ? overallPresent
-      : Math.round((overallPortalPct / 100) * baseOverallTotal);
+      : overallPortalPct > 0
+        ? Math.round((overallPortalPct / 100) * 450)
+        : 0;
+  const baseOverallPct =
+    overallTotal > 0 ? (overallPresent / overallTotal) * 100 : overallPortalPct;
   const simOverallPresent = baseOverallPresent + addPresent;
   const simOverallTotal = baseOverallTotal + addPresent + addAbsent;
   const simOverallPct =
-    simOverallTotal > 0 ? (simOverallPresent / simOverallTotal) * 100 : overallPortalPct;
+    hasOverallBaseline && simOverallTotal > 0
+      ? (simOverallPresent / simOverallTotal) * 100
+      : baseOverallPct;
+
+  const subjectDeltaPct = simStats.pct - baseStats.pct;
+  const overallDeltaPct = simOverallPct - baseOverallPct;
 
   const updateDelta = (nextP: number, nextA: number) => {
     if (!onSimDelta) {
@@ -122,7 +155,16 @@ export function SubjectCard({
     onSimDelta?.(subject.shortCode, nextP, nextA);
   };
 
-  const useExactAdvice = hasExactCounts && (!preferPortalPct || isModified);
+  // Bottom-left progress-bar label: always lecture counts (never duplicate % or Goal 75%)
+  const hasVisibleCounts = isModified || subject.total > 0;
+  const leftCountLabel = isModified
+    ? `${simPresent}/${simTotal} Lectures`
+    : subject.total > 0
+      ? `${subject.present}/${subject.total} Lectures`
+      : '0/0 Lectures';
+
+  const useExactAdvice =
+    !hideWhatIf && !preferPortalPct && (hasExactCounts || isModified);
   const adviceText = useExactAdvice
     ? activeStats.pct >= goalPct
       ? activeStats.safeToSkip > 0
@@ -200,13 +242,13 @@ export function SubjectCard({
             className="flex items-center gap-1.5 text-[12px] text-[var(--text-mute)] min-w-0"
             title={facultyLabel}
           >
-            <User className="h-3.5 w-3.5 shrink-0" />
+            <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{facultyLabel}</span>
           </div>
         )}
       </div>
 
-      {/* Row 4: Progress Meter, Stats & What-if */}
+      {/* Row 4: Progress Meter, Stats & optional What-if (hidden in ERP mode) */}
       <div className="space-y-3">
         <div className="space-y-2">
           <div className="relative h-2 w-full rounded-full bg-[var(--bg-inset)] overflow-hidden">
@@ -224,139 +266,203 @@ export function SubjectCard({
           </div>
 
           <div className="flex items-center justify-between gap-2 text-[12px] tnum">
-            <span className="font-semibold text-[var(--text-ink)]">
-              {hasExactCounts
-                ? `${simPresent}/${simTotal} Lectures`
-                : `${formatPct(subject.portalPct)}%`}
+            <span
+              className={
+                hasVisibleCounts
+                  ? 'font-semibold text-[var(--text-ink)]'
+                  : 'font-medium text-[var(--text-mute)]'
+              }
+            >
+              {leftCountLabel}
             </span>
             <span className="text-[var(--text-mute)] font-medium">{adviceText}</span>
           </div>
         </div>
 
-        {/* What-If Simulator */}
-        <div>
-        <button
-          type="button"
-          aria-expanded={simOpen}
-          onClick={() => setSimOpen((v) => !v)}
-          className="spine-control w-full min-h-[38px] px-3.5 py-1.5 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--brand-text)]" />
-            What-if
-            {isModified && (
-              <span className="tnum text-[var(--brand-text)]">
-                (+{addPresent}P / +{addAbsent}A)
-              </span>
-            )}
-          </span>
-          <ChevronDown
-            className={`h-3.5 w-3.5 transition-transform duration-150 ${simOpen ? 'rotate-180' : ''}`}
-          />
-        </button>
+        {/* What-If Simulator (Live mode only) */}
+        {!hideWhatIf && (
+          <div>
+            <div className="spine-control w-full min-h-[38px] px-3.5 py-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text-secondary)]">
+              <button
+                type="button"
+                aria-expanded={simOpen}
+                onClick={() => setSimOpen((v) => !v)}
+                className="flex-1 min-w-0 inline-flex items-center gap-1.5 text-left cursor-pointer"
+              >
+                <SlidersHorizontal
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--brand-text)]"
+                  aria-hidden="true"
+                />
+                <span>What-if</span>
+                {isModified && (
+                  <span className="tnum text-[var(--brand-text)]">
+                    (+{addPresent}P / +{addAbsent}A)
+                  </span>
+                )}
+              </button>
 
-        {/* CSS Grid What-If Accordion (0fr -> 1fr) */}
-        <div
-          className="grid"
-          style={{
-            gridTemplateRows: simOpen ? '1fr' : '0fr',
-            transition: 'grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-          }}
-        >
-          <div className="overflow-hidden">
+              <div className="flex items-center gap-2 shrink-0">
+                {isModified && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateDelta(0, 0);
+                    }}
+                    className="text-[11px] font-bold text-[var(--brand-text)] hover:underline cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-expanded={simOpen}
+                  aria-label={
+                    simOpen ? 'Collapse What-if simulator' : 'Expand What-if simulator'
+                  }
+                  onClick={() => setSimOpen((v) => !v)}
+                  className="relative flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-ink)] cursor-pointer before:content-[''] before:absolute before:-inset-1.5"
+                >
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-150 ${simOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
+            </div>
+
+            {/* CSS Grid What-If Accordion (0fr -> 1fr) */}
             <div
-              className="spine-inset mt-2 p-3 border border-[var(--border-rule)] space-y-2.5 transition-opacity duration-200"
-              style={{ opacity: simOpen ? 1 : 0 }}
+              className="grid"
+              style={{
+                gridTemplateRows: simOpen ? '1fr' : '0fr',
+                transition: 'grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
             >
-              <div className="grid grid-cols-2 gap-2">
-                <div className="flex items-center justify-between rounded-full bg-[var(--bg-paper)] px-3 py-1.5 border border-[var(--border-rule)]">
-                  <span className="text-xs font-semibold" style={{ color: 'var(--status-safe)' }}>
-                    Attend
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      tabIndex={simOpen ? 0 : -1}
-                      onClick={() => updateDelta(Math.max(0, addPresent - 1), addAbsent)}
-                      aria-label="Decrease simulated attended lectures"
-                      className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="tnum text-xs font-bold w-4 text-center">{addPresent}</span>
-                    <button
-                      type="button"
-                      tabIndex={simOpen ? 0 : -1}
-                      onClick={() => updateDelta(addPresent + 1, addAbsent)}
-                      aria-label="Increase simulated attended lectures"
-                      className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
+              <div className="overflow-hidden">
+                <div
+                  className="spine-inset mt-2 p-3 border border-[var(--border-rule)] space-y-2.5 transition-opacity duration-200"
+                  style={{ opacity: simOpen ? 1 : 0 }}
+                >
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex items-center justify-between rounded-full bg-[var(--bg-paper)] px-3 py-1.5 border border-[var(--border-rule)]">
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: 'var(--status-safe)' }}
+                      >
+                        Attend
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          tabIndex={simOpen ? 0 : -1}
+                          onClick={() => updateDelta(Math.max(0, addPresent - 1), addAbsent)}
+                          aria-label="Decrease simulated attended lectures"
+                          className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5 cursor-pointer"
+                        >
+                          <Minus className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                        <span className="tnum text-xs font-bold w-4 text-center">
+                          {addPresent}
+                        </span>
+                        <button
+                          type="button"
+                          tabIndex={simOpen ? 0 : -1}
+                          onClick={() => updateDelta(addPresent + 1, addAbsent)}
+                          aria-label="Increase simulated attended lectures"
+                          className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5 cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
 
-                <div className="flex items-center justify-between rounded-full bg-[var(--bg-paper)] px-3 py-1.5 border border-[var(--border-rule)]">
-                  <span className="text-xs font-semibold" style={{ color: 'var(--status-risk)' }}>
-                    Bunk
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      tabIndex={simOpen ? 0 : -1}
-                      onClick={() => updateDelta(addPresent, Math.max(0, addAbsent - 1))}
-                      aria-label="Decrease simulated skipped lectures"
-                      className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="tnum text-xs font-bold w-4 text-center">{addAbsent}</span>
-                    <button
-                      type="button"
-                      tabIndex={simOpen ? 0 : -1}
-                      onClick={() => updateDelta(addPresent, addAbsent + 1)}
-                      aria-label="Increase simulated skipped lectures"
-                      className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
+                    <div className="flex items-center justify-between rounded-full bg-[var(--bg-paper)] px-3 py-1.5 border border-[var(--border-rule)]">
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: 'var(--status-risk)' }}
+                      >
+                        Bunk
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          tabIndex={simOpen ? 0 : -1}
+                          onClick={() => updateDelta(addPresent, Math.max(0, addAbsent - 1))}
+                          aria-label="Decrease simulated skipped lectures"
+                          className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5 cursor-pointer"
+                        >
+                          <Minus className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                        <span className="tnum text-xs font-bold w-4 text-center">
+                          {addAbsent}
+                        </span>
+                        <button
+                          type="button"
+                          tabIndex={simOpen ? 0 : -1}
+                          onClick={() => updateDelta(addPresent, addAbsent + 1)}
+                          aria-label="Increase simulated skipped lectures"
+                          className="relative h-6 w-6 flex items-center justify-center rounded-full hover:bg-[var(--bg-inset)] before:content-[''] before:absolute before:-inset-1.5 cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* S2 Before -> After Strip */}
+                  {isModified && (
+                    <div className="rounded-[14px] bg-[var(--bg-paper)] border border-[var(--border-rule)] divide-y divide-[var(--border-subtle)] text-xs tnum">
+                      <div className="px-3 py-2 flex items-center justify-between gap-2">
+                        <span className="text-[var(--text-mute)] font-medium">
+                          Subject{!hasExactCounts ? ' (est.)' : ''}
+                        </span>
+                        <span className="whitespace-nowrap">
+                          <span className="text-[var(--text-mute)]">
+                            {formatPct(baseStats.pct)}%
+                          </span>
+                          <span className="mx-1 text-[var(--text-mute)]">→</span>
+                          <span className="font-bold text-[var(--text-ink)]">
+                            {formatPct(simStats.pct)}%
+                          </span>{' '}
+                          <span
+                            className="font-bold"
+                            style={{ color: deltaColor(subjectDeltaPct) }}
+                          >
+                            ({formatSignedDelta(subjectDeltaPct)})
+                          </span>
+                        </span>
+                      </div>
+
+                      {hasOverallBaseline && (
+                        <div className="px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="text-[var(--text-mute)] font-medium">
+                            Overall{overallTotal === 0 ? ' (est.)' : ''}
+                          </span>
+                          <span className="whitespace-nowrap">
+                            <span className="text-[var(--text-mute)]">
+                              {formatPct(baseOverallPct)}%
+                            </span>
+                            <span className="mx-1 text-[var(--text-mute)]">→</span>
+                            <span className="font-bold text-[var(--text-ink)]">
+                              {formatPct(simOverallPct)}%
+                            </span>{' '}
+                            <span
+                              className="font-bold"
+                              style={{ color: deltaColor(overallDeltaPct) }}
+                            >
+                              ({formatSignedDelta(overallDeltaPct)})
+                            </span>
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
-
-              {isModified && (
-                <div className="space-y-1 text-xs text-[var(--text-secondary)]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="tnum">
-                      Subject{!hasExactCounts ? ' (est.)' : ''}:{' '}
-                      <strong className="text-[var(--text-ink)]">
-                        {formatPct(simStats.pct)}%
-                      </strong>{' '}
-                      ({simPresent}/{simTotal})
-                    </span>
-                    <button
-                      type="button"
-                      tabIndex={simOpen ? 0 : -1}
-                      onClick={() => updateDelta(0, 0)}
-                      className="inline-flex items-center gap-1 text-[var(--brand-text)] font-semibold hover:underline"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      Reset
-                    </button>
-                  </div>
-                  <div className="tnum text-[var(--text-mute)]">
-                    Overall{!useFullCounts ? ' (est.)' : ''}:{' '}
-                    <strong className="text-[var(--text-ink)]">
-                      {formatPct(simOverallPct)}%
-                    </strong>{' '}
-                    ({simOverallPresent}/{simOverallTotal})
-                  </div>
-                </div>
-              )}
             </div>
           </div>
-        </div>
-        </div>
+        )}
       </div>
     </article>
   );
