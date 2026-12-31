@@ -58,8 +58,6 @@ export interface HubViewProps {
   onVerifyPortal: () => void;
   onOpenTour?: () => void;
   onOpenPrivacy?: () => void;
-  onArchiveSemester?: (label?: string) => void;
-  onDeleteArchive?: (semKey: string) => void;
   animateKey?: number | string;
 }
 
@@ -97,8 +95,6 @@ export function HubView({
   onVerifyPortal,
   onOpenTour,
   onOpenPrivacy,
-  onArchiveSemester,
-  onDeleteArchive,
   animateKey,
 }: HubViewProps) {
   const syncedDateTime = useMemo(() => {
@@ -209,8 +205,6 @@ export function HubView({
           verifyingPortal={verifyingPortal}
           verifyMessage={verifyMessage}
           onVerifyPortal={onVerifyPortal}
-          onArchiveSemester={onArchiveSemester}
-          onDeleteArchive={onDeleteArchive}
           onOpenTour={onOpenTour}
           onOpenPrivacy={onOpenPrivacy}
         />

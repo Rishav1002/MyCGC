@@ -5,7 +5,6 @@ import {
   normalizeSemesterLabel,
 } from '@/lib/attendance-math';
 import {
-  buildArchiveFromSnapshot,
   detectSemesterRollover,
   mergeExamDatesheets,
   mergeExamResultGroups,
@@ -76,7 +75,7 @@ function makeBaseSnapshot(overrides: Partial<PortalSnapshot> = {}): PortalSnapsh
   };
 }
 
-describe('semester labels, rollover archives, and exam timing', () => {
+describe('semester labels, rollover detection, and exam timing', () => {
   it('normalizes and orders semester labels consistently', () => {
     expect(normalizeSemesterLabel('SEMESTER - 1')).toBe('Sem 1');
     expect(normalizeSemesterLabel('sem 02')).toBe('Sem 2');
@@ -195,15 +194,46 @@ describe('semester labels, rollover archives, and exam timing', () => {
 
     const rollover = detectSemesterRollover(sem1Snap, sem2Fresh);
     expect(rollover).toEqual({
-      shouldArchive: true,
       semChanged: true,
-      archiveKey: 'Sem 1',
+      subjectsChanged: false,
+      freshResetToZero: true,
     });
 
-    const archived = buildArchiveFromSnapshot(sem1Snap, rollover.archiveKey, '2026-07-15');
-    expect(archived.semester).toBe('Sem 1');
-    expect(archived.overallPortalPct).toBe(84.5);
-    expect(Object.keys(archived.dateLogs)).toEqual(['2026-10-01']);
+    const sameSem = detectSemesterRollover(sem1Snap, sem1Snap);
+    expect(sameSem).toEqual({
+      semChanged: false,
+      subjectsChanged: false,
+      freshResetToZero: false,
+    });
+
+    // Disjoint subject rollover even when identity.semester already flipped to Sem 2 weeks earlier
+    const sem2WithSem1Subjects = makeBaseSnapshot({
+      identity: { ...sem1Snap.identity, semester: 'SEM 2' },
+      chartData: {
+        subjects: ['CPS', 'ADSA', 'FAI'],
+        lab: [0, 0, 0],
+        theory: [88, 82, 91],
+        workshop: [0, 0, 0],
+      },
+    });
+    const sem2WithSem2Subjects = makeBaseSnapshot({
+      identity: { ...sem1Snap.identity, semester: 'SEM 2' },
+      chartData: {
+        subjects: ['OT', 'IML', 'BDT'],
+        lab: [0, 0, 0],
+        theory: [100, 100, 0],
+        workshop: [0, 0, 0],
+      },
+    });
+    const disjointRollover = detectSemesterRollover(
+      sem2WithSem1Subjects,
+      sem2WithSem2Subjects,
+    );
+    expect(disjointRollover).toEqual({
+      semChanged: false,
+      subjectsChanged: true,
+      freshResetToZero: false,
+    });
 
     const mergedResults = mergeExamResultGroups(sem1Snap.results, sem2Fresh.results);
     expect(mergedResults).toHaveLength(1);

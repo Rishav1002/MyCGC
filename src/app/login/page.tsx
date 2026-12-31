@@ -20,7 +20,6 @@ import { MyCgcLogo } from '@/components/Logo';
 import { applyDocumentTheme } from '@/lib/theme';
 import {
   loadCachedSnapshot,
-  loadPersistentSemesterArchives,
   loadRememberedStudentId,
   loadSettings,
   saveCachedDateLogs,
@@ -28,7 +27,6 @@ import {
   saveLastFullSyncAt,
   saveLastSyncMode,
   saveRememberedStudentId,
-  saveSemesterArchives,
 } from '@/lib/storage';
 import type { PortalSnapshot, ThemeMode } from '@/types/portal';
 
@@ -168,24 +166,10 @@ export default function ErpLoginPage() {
         throw new Error(data.error || 'Invalid CGC Student ID or password.');
       }
 
-      const studentId = data.snapshot.identity.studentId || id;
-      const persistedArchives = await loadPersistentSemesterArchives(studentId);
-      const mergedArchives = {
-        ...persistedArchives,
-        ...(data.snapshot.semesterArchives ?? {}),
-      };
-      const hasArchives = Object.keys(mergedArchives).length > 0;
-      const snapWithArchives: PortalSnapshot = hasArchives
-        ? { ...data.snapshot, semesterArchives: mergedArchives }
-        : data.snapshot;
-
       saveRememberedStudentId(remember ? id : null);
-      if (hasArchives) {
-        await saveSemesterArchives(mergedArchives);
-      }
-      await saveCachedDateLogs(snapWithArchives.dateLogs);
-      await saveCachedSnapshot(snapWithArchives);
-      saveLastFullSyncAt(snapWithArchives.syncedAt);
+      await saveCachedDateLogs(data.snapshot.dateLogs);
+      await saveCachedSnapshot(data.snapshot);
+      saveLastFullSyncAt(data.snapshot.syncedAt);
       saveLastSyncMode('full');
       try {
         sessionStorage.removeItem('my_cgc_demo_mode');

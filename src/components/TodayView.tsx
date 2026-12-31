@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   BookOpen,
-  CalendarDays,
   Check,
   CheckCircle2,
   Clock,
@@ -165,8 +165,16 @@ export function TodayView({
         .filter((s) => s.dayIndex === checkIdx)
         .sort((a, b) => a.startMins - b.startMins);
       if (dayList.length > 0) {
+        const nextDate = new Date(now);
+        nextDate.setDate(now.getDate() + offset);
+        const dateLabel = nextDate.toLocaleDateString('en-GB', {
+          weekday: 'long',
+          day: 'numeric',
+          month: 'short',
+        });
         return {
           dayName: dayList[0].dayName,
+          dateLabel,
           count: dayList.length,
           firstSlot: dayList[0],
           slots: dayList,
@@ -496,11 +504,11 @@ export function TodayView({
                     </div>
                     <p className="text-xs text-[var(--text-mute)]">
                       {nextScheduledDay
-                        ? `Next Lecture: ${nextScheduledDay.dayName} - ${nextScheduledDay.firstSlot.subjectShort} at ${
+                        ? `Next Lecture: ${nextScheduledDay.dateLabel} - ${nextScheduledDay.firstSlot.subjectShort} at ${
                             nextScheduledDay.firstSlot.startMins > 0
                               ? formatMins24h(nextScheduledDay.firstSlot.startMins)
                               : nextScheduledDay.firstSlot.timeRange
-                          } (${nextScheduledDay.count} lectures)`
+                          }`
                         : `Next Exam: ${upcomingExams[0].subjectShort} on ${formatDateDdMmYyyy(upcomingExams[0].isoDate || upcomingExams[0].dateStr)}`}
                     </p>
                   </div>
@@ -516,11 +524,11 @@ export function TodayView({
                 >
                   <button
                     type="button"
-                    onClick={() => onNavigate('routine')}
+                    onClick={() => onNavigate('marks')}
                     className="spine-control !rounded-full px-3.5 py-1.5 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5"
                   >
-                    <CalendarDays className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
-                    <span>View Week</span>
+                    <Award className="h-3.5 w-3.5 text-[var(--brand-spine)]" />
+                    <span>Results</span>
                   </button>
                   <button
                     type="button"
@@ -528,7 +536,7 @@ export function TodayView({
                     className="spine-control !rounded-full px-3.5 py-1.5 text-xs font-semibold text-[var(--text-ink)] inline-flex items-center gap-1.5"
                   >
                     <BookOpen className="h-3.5 w-3.5 text-[#6F8BFF]" />
-                    <span>Notes &amp; Tasks</span>
+                    <span>Academic</span>
                   </button>
                 </div>
               </div>
@@ -895,41 +903,47 @@ export function TodayView({
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-3 border-t border-[var(--border-rule)] text-xs">
-              <span className="text-[var(--text-mute)] tnum">
-                {(() => {
-                  const parts: string[] = [];
-                  if (snapshot.todayLectures.length > 0) {
-                    const attendedCount = snapshot.todayLectures.filter(
-                      (l) => l.status === 'Present',
-                    ).length;
-                    parts.push(
-                      `${attendedCount}/${snapshot.todayLectures.length} attended today`,
-                    );
-                  } else if (todayRoutine.length > 0) {
-                    parts.push(
-                      `${todayRoutine.length} ${todayRoutine.length === 1 ? 'lecture' : 'lectures'}`,
-                    );
-                  }
-                  if (todayExams.length > 0) {
-                    parts.push(
-                      `${todayExams.length} ${todayExams.length === 1 ? 'exam' : 'exams'}`,
-                    );
-                  }
-                  return parts.length > 0
-                    ? parts.join(' · ')
-                    : 'No lectures or exams';
-                })()}
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('routine')}
-                className="inline-flex items-center gap-1 font-bold text-[#F08A38] hover:underline"
-              >
-                <span>Log</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            {(() => {
+              const parts: string[] = [];
+              if (snapshot.todayLectures.length > 0) {
+                const attendedCount = snapshot.todayLectures.filter(
+                  (l) => l.status === 'Present',
+                ).length;
+                parts.push(
+                  `${attendedCount}/${snapshot.todayLectures.length} attended today`,
+                );
+              } else if (todayRoutine.length > 0) {
+                parts.push(
+                  `${todayRoutine.length} ${todayRoutine.length === 1 ? 'lecture' : 'lectures'}`,
+                );
+              }
+              if (todayExams.length > 0) {
+                parts.push(
+                  `${todayExams.length} ${todayExams.length === 1 ? 'exam' : 'exams'}`,
+                );
+              }
+              return (
+                <div
+                  className={`flex items-center pt-3 border-t border-[var(--border-rule)] text-xs ${
+                    parts.length > 0 ? 'justify-between' : 'justify-end'
+                  }`}
+                >
+                  {parts.length > 0 && (
+                    <span className="text-[var(--text-mute)] tnum">
+                      {parts.join(' · ')}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('routine')}
+                    className="inline-flex items-center gap-1 font-bold text-[#F08A38] hover:underline"
+                  >
+                    <span>Log</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })()}
           </section>
 
 

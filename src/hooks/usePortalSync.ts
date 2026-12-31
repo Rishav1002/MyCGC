@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildDateRangeIso,
   countMissingDates,
+  getDefaultSemesterStart,
   getSemesterNumber,
   isBetterFacultyName,
   normalizeSemesterLabel,
@@ -11,26 +12,20 @@ import {
   toLocalIsoDate,
 } from '@/lib/attendance-math';
 import {
-  buildArchiveFromSnapshot,
   detectSemesterRollover,
   mergeExamDatesheets,
   mergeExamResultGroups,
   mergeFinalResults,
-  mergeSemesterArchives,
   mergeSpiCpiHistory,
 } from '@/lib/semester-archive';
 import {
   loadCachedDateLogs,
   loadLastSyncMode,
-  loadPersistentSemesterArchives,
-  loadSemesterArchives,
   mergeFacultyMaps,
   saveCachedDateLogs,
   saveCachedSnapshot,
   saveLastFullSyncAt,
   saveLastSyncMode,
-  savePersistentSemesterArchives,
-  saveSemesterArchives,
 } from '@/lib/storage';
 import type { NavPage, PortalSnapshot, SyncModuleStatus } from '@/types/portal';
 
@@ -137,29 +132,11 @@ function mergeSnapshotWithPrevious(
   fresh: PortalSnapshot,
   prev: PortalSnapshot | null,
   status?: Partial<SyncModuleStatus>,
-  prevSemesterStart?: string,
-  persistedArchives?: PortalSnapshot['semesterArchives'],
 ): PortalSnapshot {
-  const baseArchives = mergeSemesterArchives(
-    persistedArchives,
-    mergeSemesterArchives(prev?.semesterArchives, fresh.semesterArchives),
-  );
-  if (!prev) {
-    return Object.keys(baseArchives).length > 0
-      ? { ...fresh, semesterArchives: baseArchives }
-      : fresh;
-  }
+  if (!prev) return fresh;
 
   const rollover = detectSemesterRollover(prev, fresh);
-  const nextArchives = rollover.shouldArchive
-    ? mergeSemesterArchives(baseArchives, {
-        [rollover.archiveKey]: buildArchiveFromSnapshot(
-          prev,
-          rollover.archiveKey,
-          prevSemesterStart,
-        ),
-      })
-    : baseArchives;
+  const isNewSemesterAttendance = rollover.semChanged || rollover.subjectsChanged;
 
   const preserve = (key: keyof SyncModuleStatus, hasPrev: boolean) =>
     status?.[key] === false && hasPrev;
@@ -213,17 +190,14 @@ function mergeSnapshotWithPrevious(
     (a, b) => getSemesterNumber(a) - getSemesterNumber(b),
   );
 
-  // Avoid wiping valid live attendance on a transient same-semester glitch,
-  // but allow a genuine semester rollover reset (previous semester is already archived above).
+  // Only preserve previous attendance on a transient same-semester failure;
+  // allow clean resets when semester label or subject set transitions.
   const keepPrevAttendance =
-    !rollover.semChanged &&
-    (preserve('chartData', prev.chartData.subjects.length > 0) ||
-      (prev.overallPortalPct > 0 && fresh.overallPortalPct === 0 && !rollover.shouldArchive));
+    !isNewSemesterAttendance && preserve('chartData', prev.chartData.subjects.length > 0);
 
-  const nextDateLogs =
-    rollover.semChanged && fresh.overallPortalPct === 0 && fresh.chartData.subjects.length === 0
-      ? { ...fresh.dateLogs }
-      : { ...prev.dateLogs, ...fresh.dateLogs };
+  const nextDateLogs = isNewSemesterAttendance
+    ? { ...fresh.dateLogs }
+    : { ...prev.dateLogs, ...fresh.dateLogs };
 
   return {
     ...fresh,
@@ -262,7 +236,6 @@ function mergeSnapshotWithPrevious(
     ...(mergedResultSemesters.length > 0
       ? { resultSemesters: mergedResultSemesters }
       : {}),
-    ...(Object.keys(nextArchives).length > 0 ? { semesterArchives: nextArchives } : {}),
     dateLogs: nextDateLogs,
   };
 }
@@ -317,6 +290,7 @@ interface UsePortalSyncArgs {
   activePage: NavPage;
   triggerEntranceReplay: (page: NavPage) => void;
   onRequireLogin: () => void;
+  onAdvanceSemesterStart?: (nextStart: string) => void;
 }
 
 export function usePortalSync({
@@ -326,6 +300,7 @@ export function usePortalSync({
   activePage,
   triggerEntranceReplay,
   onRequireLogin,
+  onAdvanceSemesterStart,
 }: UsePortalSyncArgs) {
   const [syncStage, setSyncStage] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -412,6 +387,7 @@ export function usePortalSync({
       try {
         let baseSnap = existingSnap ?? snapshotRef.current;
         let moduleStatus: Partial<SyncModuleStatus> | undefined;
+        let effectiveSemesterStart = targetSemesterStart;
 
         const missingCoreData =
           !baseSnap ||
@@ -482,49 +458,23 @@ export function usePortalSync({
           }
           moduleStatus = data.moduleStatus;
           const prevBeforeMerge = baseSnap ?? null;
-          const resolvedStudentId =
-            data.snapshot.identity.studentId ||
-            prevBeforeMerge?.identity.studentId ||
-            '';
-          const [sessionArchives, studentPersistentArchives] = await Promise.all([
-            loadSemesterArchives(),
-            resolvedStudentId
-              ? loadPersistentSemesterArchives(resolvedStudentId)
-              : Promise.resolve({}),
-          ]);
-          const persistedArchives = {
-            ...studentPersistentArchives,
-            ...sessionArchives,
-          };
-          const didRolloverReset = Boolean(
-            prevBeforeMerge &&
-              (() => {
-                const r = detectSemesterRollover(prevBeforeMerge, data.snapshot);
-                return (
-                  r.semChanged &&
-                  data.snapshot.overallPortalPct === 0 &&
-                  data.snapshot.chartData.subjects.length === 0
-                );
-              })(),
-          );
+          const rolloverInfo = prevBeforeMerge
+            ? detectSemesterRollover(prevBeforeMerge, data.snapshot)
+            : { semChanged: false, subjectsChanged: false, freshResetToZero: false };
+          const isNewSemesterAttendance =
+            rolloverInfo.semChanged || rolloverInfo.subjectsChanged;
           baseSnap = mergeSnapshotWithPrevious(
             data.snapshot,
             prevBeforeMerge,
             moduleStatus,
-            targetSemesterStart,
-            persistedArchives,
           );
-          if (baseSnap.semesterArchives) {
-            await saveSemesterArchives(baseSnap.semesterArchives);
-            if (resolvedStudentId) {
-              await savePersistentSemesterArchives(
-                resolvedStudentId,
-                baseSnap.semesterArchives,
-              );
-            }
-          }
-          if (didRolloverReset) {
+          if (isNewSemesterAttendance) {
             await saveCachedDateLogs(baseSnap.dateLogs);
+            const nextDefaultStart = getDefaultSemesterStart();
+            if (effectiveSemesterStart < nextDefaultStart) {
+              effectiveSemesterStart = nextDefaultStart;
+              onAdvanceSemesterStart?.(nextDefaultStart);
+            }
           }
           setSnapshot(baseSnap);
           await saveCachedSnapshot(baseSnap);
@@ -541,7 +491,7 @@ export function usePortalSync({
         }
 
         const todayIso = toLocalIsoDate();
-        const allDates = buildDateRangeIso(targetSemesterStart, todayIso);
+        const allDates = buildDateRangeIso(effectiveSemesterStart, todayIso);
         const cachedLogs = await loadCachedDateLogs();
         const existingLogs = { ...cachedLogs, ...baseSnap.dateLogs };
 
@@ -637,7 +587,7 @@ export function usePortalSync({
           triggerEntranceReplay(activePageRef.current);
         }
 
-        const remainingMissing = countMissingDates(accumulated, targetSemesterStart, todayIso);
+        const remainingMissing = countMissingDates(accumulated, effectiveSemesterStart, todayIso);
         const hasPartialModules = moduleStatus
           ? effectiveMode === 'full'
             ? moduleStatus.chartData === false ||
@@ -664,7 +614,7 @@ export function usePortalSync({
         setBatchProgress(null);
       }
     },
-    [onRequireLogin, semesterStart, setSnapshot, showToast, triggerEntranceReplay],
+    [onAdvanceSemesterStart, onRequireLogin, semesterStart, setSnapshot, showToast, triggerEntranceReplay],
   );
 
   const syncWholePortalRef = useRef(syncWholePortal);
@@ -746,85 +696,6 @@ export function usePortalSync({
     }
   }, [onRequireLogin, snapshot?.mode]);
 
-  const archiveCurrentSemester = useCallback(
-    async (label?: string) => {
-      const current = snapshotRef.current;
-      if (!current) return;
-      const studentId = current.identity.studentId || '';
-      const semKey =
-        normalizeSemesterLabel(label || current.identity.semester) ||
-        current.identity.semester ||
-        'Sem 1';
-      const [existingArchives, persistentArchives] = await Promise.all([
-        loadSemesterArchives(),
-        studentId ? loadPersistentSemesterArchives(studentId) : Promise.resolve({}),
-      ]);
-      const record = buildArchiveFromSnapshot(current, semKey, semesterStart);
-      const merged = mergeSemesterArchives(
-        mergeSemesterArchives(
-          { ...persistentArchives, ...existingArchives },
-          current.semesterArchives,
-        ),
-        { [semKey]: record },
-      );
-      await saveSemesterArchives(merged);
-      if (studentId) {
-        await savePersistentSemesterArchives(studentId, merged);
-      }
-      setSnapshot((prev) => {
-        if (!prev) return prev;
-        const next = { ...prev, semesterArchives: merged };
-        void saveCachedSnapshot(next);
-        return next;
-      });
-      showToast(`Saved ${semKey}`, 2200);
-    },
-    [semesterStart, setSnapshot, showToast],
-  );
-
-  const deleteSemesterArchive = useCallback(
-    async (semKey: string) => {
-      const targetNorm = (normalizeSemesterLabel(semKey) || semKey).trim().toLowerCase();
-      const current = snapshotRef.current;
-      const studentId = current?.identity.studentId || '';
-      const [existingArchives, persistentArchives] = await Promise.all([
-        loadSemesterArchives(),
-        studentId ? loadPersistentSemesterArchives(studentId) : Promise.resolve({}),
-      ]);
-      const combined = mergeSemesterArchives(
-        { ...persistentArchives, ...existingArchives },
-        current?.semesterArchives,
-      );
-      const nextArchives: typeof combined = {};
-      let removedLabel = normalizeSemesterLabel(semKey) || semKey;
-      for (const [k, rec] of Object.entries(combined)) {
-        const kNorm = (normalizeSemesterLabel(rec.semester || k) || k).trim().toLowerCase();
-        if (kNorm === targetNorm) {
-          removedLabel = rec.semester || k;
-          continue;
-        }
-        nextArchives[k] = rec;
-      }
-      await saveSemesterArchives(nextArchives);
-      if (studentId) {
-        await savePersistentSemesterArchives(studentId, nextArchives);
-      }
-      setSnapshot((prev) => {
-        if (!prev) return prev;
-        const next: PortalSnapshot = {
-          ...prev,
-          ...(Object.keys(nextArchives).length > 0
-            ? { semesterArchives: nextArchives }
-            : { semesterArchives: undefined }),
-        };
-        void saveCachedSnapshot(next);
-        return next;
-      });
-      showToast(`Removed ${removedLabel}`, 2200);
-    },
-    [setSnapshot, showToast],
-  );
-
   const clearSyncBanner = useCallback(() => {
     setSyncBannerError(null);
     setSessionExpiredBanner(false);
@@ -844,8 +715,6 @@ export function usePortalSync({
     syncWholePortalRef,
     fetchSingleDateLog,
     handleVerifyPortal,
-    archiveCurrentSemester,
-    deleteSemesterArchive,
     clearSyncBanner,
   };
 }

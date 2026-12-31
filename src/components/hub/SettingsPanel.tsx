@@ -1,10 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  BookmarkPlus,
-  Check,
-  ChevronsUpDown,
   LogOut,
   Minus,
   Monitor,
@@ -14,9 +11,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sun,
-  Trash2,
 } from 'lucide-react';
-import { getSemesterNumber, normalizeSemesterLabel } from '@/lib/attendance-math';
 import type { PortalSnapshot, SubjectSortOrder, ThemeMode, UserSettings } from '@/types/portal';
 
 const GOAL_PRESETS = [75, 80, 85, 90];
@@ -32,17 +27,6 @@ const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
   { id: 'light', label: 'Light', icon: Sun },
 ];
 
-function formatSavedDate(iso?: string): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return d.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
 interface SettingsPanelProps {
   snapshot?: PortalSnapshot;
   settings: UserSettings;
@@ -52,22 +36,17 @@ interface SettingsPanelProps {
   verifyingPortal: boolean;
   verifyMessage: string | null;
   onVerifyPortal: () => void;
-  onArchiveSemester?: (label?: string) => void;
-  onDeleteArchive?: (semKey: string) => void;
   onOpenTour?: () => void;
   onOpenPrivacy?: () => void;
 }
 
 export function SettingsPanel({
-  snapshot,
   settings,
   onUpdateSettings,
   onLogout,
   verifyingPortal,
   verifyMessage,
   onVerifyPortal,
-  onArchiveSemester,
-  onDeleteArchive,
   onOpenTour,
   onOpenPrivacy,
 }: SettingsPanelProps) {
@@ -76,59 +55,8 @@ export function SettingsPanel({
   const activeSort: 'low-high' | 'high-low' =
     settings.subjectSort === 'high-low' ? 'high-low' : 'low-high';
 
-  const currentSemLabel =
-    normalizeSemesterLabel(snapshot?.identity.semester) ||
-    snapshot?.identity.semester ||
-    'Sem 1';
-
-  const availableSemesters = useMemo(() => {
-    const map = new Map<string, string>();
-    const add = (raw?: string) => {
-      const norm = normalizeSemesterLabel(raw);
-      if (!norm) return;
-      const key = norm.toLowerCase();
-      if (!map.has(key)) map.set(key, norm);
-    };
-    add(currentSemLabel);
-    for (const r of snapshot?.results ?? []) add(r.semester);
-    for (const r of snapshot?.finalResults ?? []) add(r.semester);
-    for (const s of snapshot?.spiCpiHistory ?? []) add(s.semester);
-    for (const sub of snapshot?.academic.subjects ?? []) add(sub.semester);
-    for (const k of Object.keys(snapshot?.semesterArchives ?? {})) add(k);
-    return Array.from(map.values()).sort(
-      (a, b) => getSemesterNumber(a) - getSemesterNumber(b),
-    );
-  }, [snapshot, currentSemLabel]);
-
-  const [selectedSaveSemState, setSelectedSaveSem] = useState<string | null>(null);
-  const selectedSaveSem =
-    selectedSaveSemState && availableSemesters.includes(selectedSaveSemState)
-      ? selectedSaveSemState
-      : currentSemLabel;
-
-  const savedSelectedArchive = snapshot?.semesterArchives
-    ? Object.entries(snapshot.semesterArchives).find(
-        ([k]) => normalizeSemesterLabel(k).toLowerCase() === selectedSaveSem.toLowerCase(),
-      )?.[1]
-    : undefined;
-
-  const [saveFeedback, setSaveFeedback] = useState<'saved' | 'updated' | null>(null);
-  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
-  const [confirmDeleteSem, setConfirmDeleteSem] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
-  const saveFeedbackTimerRef = useRef<number | null>(null);
   const logoutTimerRef = useRef<number | null>(null);
-
-  const isSelectedDifferentFromCurrent =
-    normalizeSemesterLabel(selectedSaveSem).toLowerCase() !==
-    normalizeSemesterLabel(currentSemLabel).toLowerCase();
-
-  const clearSaveFeedbackTimer = () => {
-    if (saveFeedbackTimerRef.current !== null) {
-      window.clearTimeout(saveFeedbackTimerRef.current);
-      saveFeedbackTimerRef.current = null;
-    }
-  };
 
   const clearLogoutTimer = () => {
     if (logoutTimerRef.current !== null) {
@@ -139,56 +67,9 @@ export function SettingsPanel({
 
   useEffect(() => {
     return () => {
-      clearSaveFeedbackTimer();
       clearLogoutTimer();
     };
   }, []);
-
-  const handleSemesterChange = (nextSem: string) => {
-    clearSaveFeedbackTimer();
-    setSaveFeedback(null);
-    setConfirmOverwrite(false);
-    setConfirmDeleteSem(null);
-    setSelectedSaveSem(nextSem);
-  };
-
-  const commitSaveSemester = () => {
-    if (!onArchiveSemester) return;
-    const wasAlreadySaved = Boolean(savedSelectedArchive);
-    setConfirmOverwrite(false);
-    setConfirmDeleteSem(null);
-    onArchiveSemester(selectedSaveSem);
-    clearSaveFeedbackTimer();
-    setSaveFeedback(wasAlreadySaved ? 'updated' : 'saved');
-    saveFeedbackTimerRef.current = window.setTimeout(() => {
-      setSaveFeedback(null);
-      saveFeedbackTimerRef.current = null;
-    }, 1500);
-  };
-
-  const handleSaveSemesterClick = () => {
-    if (!onArchiveSemester) return;
-    setConfirmDeleteSem(null);
-    if (isSelectedDifferentFromCurrent && savedSelectedArchive && !confirmOverwrite) {
-      setConfirmOverwrite(true);
-      return;
-    }
-    commitSaveSemester();
-  };
-
-  const isDeleteArmed = confirmDeleteSem === selectedSaveSem;
-
-  const handleToggleDeleteArm = () => {
-    setConfirmOverwrite(false);
-    setConfirmDeleteSem((prev) => (prev === selectedSaveSem ? null : selectedSaveSem));
-  };
-
-  const handleConfirmDelete = () => {
-    if (!onDeleteArchive) return;
-    const target = selectedSaveSem;
-    setConfirmDeleteSem(null);
-    onDeleteArchive(target);
-  };
 
   const handleMobileLogoutClick = () => {
     if (confirmLogout) {
@@ -283,112 +164,6 @@ export function SettingsPanel({
       />
     </button>
   );
-
-  const renderSaveButton = (className: string) => (
-    <button
-      type="button"
-      onClick={handleSaveSemesterClick}
-      className={`rounded-full h-10 px-4 inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap transition-colors motion-reduce:transition-none cursor-pointer ${
-        saveFeedback !== null
-          ? 'bg-[#16A34A] text-white dark:bg-[#4ADE80] dark:text-[#0B0E16] border border-transparent font-bold'
-          : savedSelectedArchive
-            ? 'spine-control !rounded-full !bg-[var(--bg-paper-solid)] text-[var(--brand-spine)]'
-            : 'bg-[var(--brand-spine)] hover:bg-[var(--brand-deep)] text-[#101218] font-bold border border-transparent'
-      } ${className}`}
-    >
-      {saveFeedback === 'saved' ? (
-        <>
-          <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Saved</span>
-        </>
-      ) : saveFeedback === 'updated' ? (
-        <>
-          <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Updated</span>
-        </>
-      ) : savedSelectedArchive ? (
-        <>
-          <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Update</span>
-        </>
-      ) : (
-        <>
-          <BookmarkPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Save</span>
-        </>
-      )}
-    </button>
-  );
-
-  const renderDeleteButton = () =>
-    savedSelectedArchive && onDeleteArchive ? (
-      <button
-        type="button"
-        onClick={handleToggleDeleteArm}
-        aria-label={`Remove saved ${selectedSaveSem} attendance`}
-        title={`Remove saved ${selectedSaveSem}`}
-        aria-pressed={isDeleteArmed}
-        className={`h-10 w-10 rounded-full shrink-0 inline-flex items-center justify-center border transition-colors cursor-pointer ${
-          isDeleteArmed
-            ? 'border-red-400/60 bg-red-500/15 text-[#DC2626] dark:text-[#F87171]'
-            : 'border-[var(--border-rule)] bg-[var(--bg-paper-solid)] text-[var(--text-mute)] hover:border-red-400/45 hover:bg-red-500/12 hover:text-[#DC2626] dark:hover:text-[#F87171]'
-        }`}
-      >
-        <Trash2 className="h-4 w-4" aria-hidden="true" />
-      </button>
-    ) : null;
-
-  const renderDeleteGuard = () =>
-    isDeleteArmed && savedSelectedArchive && onDeleteArchive ? (
-      <div className="pt-2.5 border-t border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="text-[var(--text-secondary)]">
-          Remove saved <strong className="text-[var(--text-ink)]">{selectedSaveSem}</strong>?
-        </span>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setConfirmDeleteSem(null)}
-            className="spine-control !rounded-full px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)]"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleConfirmDelete}
-            className="rounded-full px-3.5 py-1.5 text-xs font-bold bg-[#DC2626] dark:bg-[#F87171] text-white dark:text-[#0B0E16] hover:opacity-90 transition-opacity cursor-pointer"
-          >
-            Remove
-          </button>
-        </div>
-      </div>
-    ) : null;
-
-  const renderOverwriteGuard = () =>
-    confirmOverwrite && isSelectedDifferentFromCurrent && savedSelectedArchive ? (
-      <div className="pt-2.5 border-t border-[var(--border-rule)] flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="text-[var(--text-secondary)]">
-          Replace saved <strong className="text-[var(--text-ink)]">{selectedSaveSem}</strong>{' '}
-          archive with live <strong className="text-[var(--text-ink)]">{currentSemLabel}</strong>{' '}
-          attendance?
-        </span>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setConfirmOverwrite(false)}
-            className="spine-control !rounded-full px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)]"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={commitSaveSemester}
-            className="rounded-full px-3.5 py-1.5 text-xs font-bold bg-[var(--brand-spine)] text-[#101218] hover:opacity-90"
-          >
-            Confirm
-          </button>
-        </div>
-      </div>
-    ) : null;
 
   const infoTileCount = (onOpenTour ? 1 : 0) + (onOpenPrivacy ? 1 : 0);
 
@@ -506,46 +281,8 @@ export function SettingsPanel({
           </div>
         </section>
 
-        {/* Card 3: Semester Attendance + Verify Session */}
+        {/* Card 3: Verify Session */}
         <section className="spine-card p-4 space-y-3.5">
-          {onArchiveSemester && snapshot && (
-            <>
-              <div className="space-y-3">
-                <div className="text-[13px] font-bold text-[var(--text-ink)]">
-                  Semester Attendance
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <select
-                      value={selectedSaveSem}
-                      onChange={(e) => handleSemesterChange(e.target.value)}
-                      aria-label="Choose semester to save"
-                      className="rounded-full h-10 w-full appearance-none bg-[var(--bg-inset)] border border-[var(--border-rule)] pl-4 pr-8 text-xs font-semibold text-[var(--text-ink)] cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 focus:border-[#F08A38]"
-                    >
-                      {availableSemesters.map((sem) => (
-                        <option key={sem} value={sem}>
-                          {sem}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronsUpDown
-                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-mute)]"
-                      aria-hidden="true"
-                    />
-                  </div>
-                  {renderSaveButton('flex-[1.35]')}
-                  {renderDeleteButton()}
-                </div>
-
-                {renderOverwriteGuard()}
-                {renderDeleteGuard()}
-              </div>
-
-              <div className="h-px bg-[var(--border-subtle)]" />
-            </>
-          )}
-
           {/* Verify Session */}
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 space-y-1">
@@ -785,60 +522,6 @@ export function SettingsPanel({
             </div>
           </div>
         </div>
-
-        {onArchiveSemester && snapshot && (
-          <div className="spine-inset border border-[var(--border-rule)] p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 space-y-0.5">
-                <div className="text-sm font-bold text-[var(--text-ink)]">
-                  Semester Attendance
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-[var(--text-mute)] tnum">
-                  <span
-                    aria-hidden="true"
-                    className={`h-[7px] w-[7px] rounded-full shrink-0 ${
-                      savedSelectedArchive
-                        ? 'bg-[#16A34A] dark:bg-[#4ADE80]'
-                        : 'bg-[var(--text-mute)]/55'
-                    }`}
-                  />
-                  <span className="truncate">
-                    {savedSelectedArchive
-                      ? `${selectedSaveSem} saved · ${formatSavedDate(savedSelectedArchive.archivedAt)}`
-                      : `${selectedSaveSem} unsaved`}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 w-auto">
-                <div className="relative min-w-[104px]">
-                  <select
-                    value={selectedSaveSem}
-                    onChange={(e) => handleSemesterChange(e.target.value)}
-                    aria-label="Choose semester to save"
-                    className="rounded-full h-10 w-full appearance-none bg-[var(--bg-paper-solid)] border border-[var(--border-subtle)] pl-4 pr-8 text-xs font-semibold text-[var(--text-ink)] cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 focus:border-[#F08A38]"
-                  >
-                    {availableSemesters.map((sem) => (
-                      <option key={sem} value={sem}>
-                        {sem}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronsUpDown
-                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-mute)]"
-                    aria-hidden="true"
-                  />
-                </div>
-
-                {renderSaveButton('min-w-[108px]')}
-                {renderDeleteButton()}
-              </div>
-            </div>
-
-            {renderOverwriteGuard()}
-            {renderDeleteGuard()}
-          </div>
-        )}
 
         {onOpenTour && (
           <div className="spine-inset p-4 border border-[var(--border-rule)] flex items-center justify-between gap-3">

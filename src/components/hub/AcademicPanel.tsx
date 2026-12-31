@@ -72,30 +72,12 @@ export function AcademicPanel({ snapshot }: { snapshot: PortalSnapshot }) {
         record(s.subjectCode, fr.semester);
       }
     }
-    for (const arch of Object.values(snapshot.semesterArchives ?? {})) {
-      for (const s of arch.academicSubjects ?? []) {
-        record(s.courseCode, arch.semester);
-        record(s.shortCode, arch.semester);
-      }
-      for (const grp of arch.results ?? []) {
-        for (const s of grp.subjects) {
-          record(s.subjectCode, grp.semester || arch.semester);
-          record(s.shortCode, grp.semester || arch.semester);
-        }
-      }
-      for (const fr of arch.finalResults ?? []) {
-        for (const s of fr.subjects) {
-          record(s.subjectCode, fr.semester || arch.semester);
-        }
-      }
-    }
-
     const out = new Map<string, string>();
     for (const [k, v] of best.entries()) {
       out.set(k, v.sem);
     }
     return out;
-  }, [snapshot.results, snapshot.finalResults, snapshot.semesterArchives]);
+  }, [snapshot.results, snapshot.finalResults]);
 
   const subjectSemMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -161,22 +143,11 @@ export function AcademicPanel({ snapshot }: { snapshot: PortalSnapshot }) {
       absorb(slot.subjectShort, slot.faculty);
       absorb(slot.subjectName, slot.faculty);
     }
-    for (const arch of Object.values(snapshot.semesterArchives ?? {})) {
-      absorbRecord(arch.facultyBySubject);
-      for (const s of arch.academicSubjects ?? []) {
-        absorb(s.shortCode, s.faculty);
-        absorb(s.courseCode, s.faculty);
-        absorb(s.fullName, s.faculty);
-      }
-      for (const slot of arch.weeklyRoutine) {
-        absorb(slot.subjectShort, slot.faculty);
-      }
-    }
     for (const asg of assignmentList) {
       absorb(asg.subjectShort, asg.faculty);
     }
     return map;
-  }, [snapshot.facultyBySubject, snapshot.academic.subjects, snapshot.weeklyRoutine, snapshot.semesterArchives, assignmentList]);
+  }, [snapshot.facultyBySubject, snapshot.academic.subjects, snapshot.weeklyRoutine, assignmentList]);
 
   const resolveFaculty = (
     shortCode: string,

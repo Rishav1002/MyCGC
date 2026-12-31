@@ -457,7 +457,10 @@ export function resolveFacultyName(
  * Reconciles date-wise lecture logs + ChartData + AcademicHub + Routine metadata
  * into exact per-subject Present/Absent/Total counts and daily cumulative trend.
  */
-export function deriveSubjectsAndTrend(snapshot: PortalSnapshot): {
+export function deriveSubjectsAndTrend(
+  snapshot: PortalSnapshot,
+  semesterStart?: string,
+): {
   subjects: SubjectAttendance[];
   trend: TrendPoint[];
   overallPresent: number;
@@ -465,7 +468,13 @@ export function deriveSubjectsAndTrend(snapshot: PortalSnapshot): {
 } {
   const counts = new Map<string, { present: number; absent: number; faculty: string; type: 'Theory' | 'Lab' | 'Workshop' }>();
 
-  const sortedDates = Object.keys(snapshot.dateLogs).sort();
+  const validStart =
+    semesterStart && /^\d{4}-\d{2}-\d{2}$/.test(semesterStart)
+      ? semesterStart
+      : undefined;
+  const sortedDates = Object.keys(snapshot.dateLogs)
+    .filter((d) => !validStart || d >= validStart)
+    .sort();
   let cumPresent = 0;
   let cumTotal = 0;
   const trend: TrendPoint[] = [];

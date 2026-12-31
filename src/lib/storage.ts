@@ -8,13 +8,11 @@ import {
 import type {
   LectureLogEntry,
   PortalSnapshot,
-  SemesterArchiveRecord,
   UserSettings,
 } from '@/types/portal';
 
 const SNAPSHOT_KEY = 'my_cgc_snapshot_v1';
 const DATELOGS_KEY = 'my_cgc_datelogs_v1';
-const SEM_ARCHIVES_KEY = 'my_cgc_sem_archives_v1';
 const SETTINGS_KEY = 'my_cgc_settings_v1';
 const LAST_STUDENT_KEY = 'my_cgc_student_hint_v1';
 const LAST_FULL_SYNC_KEY = 'my_cgc_last_full_sync_v1';
@@ -166,12 +164,11 @@ export async function saveCachedSnapshot(snapshot: PortalSnapshot): Promise<void
     if (cleaned.facultyBySubject && Object.keys(cleaned.facultyBySubject).length > 0) {
       saveCachedFacultyMap(cleaned.facultyBySubject);
     }
-    // Strip fields stored in dedicated IndexedDB keys (my_cgc_datelogs_v1 / my_cgc_sem_archives_v1)
+    // Strip dateLogs stored in dedicated IndexedDB key (my_cgc_datelogs_v1)
     // to avoid double-serializing large history blobs on every sync.
     const slim: PortalSnapshot = {
       ...cleaned,
       dateLogs: {},
-      semesterArchives: undefined,
     };
     await set(SNAPSHOT_KEY, slim);
   } catch {
@@ -192,59 +189,6 @@ export async function saveCachedDateLogs(logs: Record<string, LectureLogEntry[]>
     await set(DATELOGS_KEY, logs);
   } catch {
     // Ignore
-  }
-}
-
-function persistentSemArchivesKey(studentId: string): string {
-  return `${SEM_ARCHIVES_KEY}:${studentId.trim().toUpperCase()}`;
-}
-
-export async function loadSemesterArchives(): Promise<Record<string, SemesterArchiveRecord>> {
-  try {
-    return (await get<Record<string, SemesterArchiveRecord>>(SEM_ARCHIVES_KEY)) || {};
-  } catch {
-    return {};
-  }
-}
-
-export async function saveSemesterArchives(
-  archives: Record<string, SemesterArchiveRecord>,
-): Promise<void> {
-  try {
-    await set(SEM_ARCHIVES_KEY, archives);
-  } catch {
-    // Ignore storage quota errors gracefully
-  }
-}
-
-/** Loads semester archives persisted per studentId so they survive logout & re-login. */
-export async function loadPersistentSemesterArchives(
-  studentId: string,
-): Promise<Record<string, SemesterArchiveRecord>> {
-  const normalizedId = studentId.trim();
-  if (!normalizedId) return {};
-  try {
-    return (
-      (await get<Record<string, SemesterArchiveRecord>>(
-        persistentSemArchivesKey(normalizedId),
-      )) || {}
-    );
-  } catch {
-    return {};
-  }
-}
-
-/** Saves semester archives scoped by studentId (never cleared on logout). */
-export async function savePersistentSemesterArchives(
-  studentId: string,
-  archives: Record<string, SemesterArchiveRecord>,
-): Promise<void> {
-  const normalizedId = studentId.trim();
-  if (!normalizedId) return;
-  try {
-    await set(persistentSemArchivesKey(normalizedId), archives);
-  } catch {
-    // Ignore storage quota errors gracefully
   }
 }
 
@@ -349,7 +293,7 @@ export async function clearAllLocalData(): Promise<void> {
   try {
     await del(SNAPSHOT_KEY);
     await del(DATELOGS_KEY);
-    await del(SEM_ARCHIVES_KEY);
+    await del('my_cgc_sem_archives_v1').catch(() => {});
   } catch {
     // Ignore
   }

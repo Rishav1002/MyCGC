@@ -241,22 +241,6 @@ export interface AcademicHubData {
   teachingSchemes?: TeachingSchemeItem[];
 }
 
-export interface SemesterArchiveRecord {
-  semester: string;
-  session?: string;
-  semesterStart?: string;
-  archivedAt: string;
-  overallPortalPct: number;
-  chartData: ChartDataPayload;
-  dateLogs: Record<string, LectureLogEntry[]>;
-  weeklyRoutine: RoutineSlot[];
-  academicSubjects?: AcademicSubjectHub[];
-  facultyBySubject?: Record<string, string>;
-  exams?: ExamDateItem[];
-  results?: ExamResultGroup[];
-  finalResults?: FinalProvisionalResult[];
-}
-
 export interface PortalSnapshot {
   mode: 'live' | 'demo';
   syncedAt: string;
@@ -281,7 +265,6 @@ export interface PortalSnapshot {
   spiCpiHistory?: SpiCpiEntry[];
   finalResults?: FinalProvisionalResult[];
   resultSemesters?: string[];
-  semesterArchives?: Record<string, SemesterArchiveRecord>;
 }
 
 export type SubjectSortOrder = 'default' | 'low-high' | 'high-low';

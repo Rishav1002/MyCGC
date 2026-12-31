@@ -196,6 +196,97 @@ describe('attendance-math calculations and faculty sanitization', () => {
     expect(cs101l?.faculty).toBe('Dr. Ada Lovelace');
   });
 
+  it('deriveSubjectsAndTrend filters out previous-semester dateLogs before semesterStart', () => {
+    const snap: PortalSnapshot = {
+      mode: 'demo',
+      syncedAt: '2027-01-12T00:00:00.000Z',
+      identity: {
+        name: 'Alex Student',
+        studentId: 'DEMO001',
+        rollNo: '',
+        enrollmentNo: '',
+        program: 'MCA',
+        semester: 'SEM 2',
+        session: '2026-27',
+        classSection: '',
+        labBatch: '',
+        instituteEmail: '',
+        cgpa: '8.5',
+        photoDataUrl: null,
+        verifiedAt: '2027-01-12T00:00:00.000Z',
+      },
+      mentor: { name: '', department: '', contact: '', email: '', location: '' },
+      profile: { academic: {}, personal: {}, contact: {} },
+      overallPortalPct: 100,
+      chartData: {
+        subjects: ['IML'],
+        lab: [0],
+        theory: [100],
+        workshop: [0],
+      },
+      todayLectures: [],
+      yesterdayLectures: [],
+      dateLogs: {
+        '2026-11-15': [
+          {
+            dateIso: '2026-11-15',
+            dateLabel: '15/11/2026',
+            index: 1,
+            subjectShort: 'ADSA',
+            lectureType: 'T',
+            timeRange: '09:30-10:20',
+            status: 'Absent',
+            facultyInitials: 'HK',
+          },
+        ],
+        '2027-01-10': [
+          {
+            dateIso: '2027-01-10',
+            dateLabel: '10/01/2027',
+            index: 1,
+            subjectShort: 'IML',
+            lectureType: 'T',
+            timeRange: '10:20-11:10',
+            status: 'Present',
+            facultyInitials: 'SM',
+          },
+        ],
+        '2027-01-11': [
+          {
+            dateIso: '2027-01-11',
+            dateLabel: '11/01/2027',
+            index: 1,
+            subjectShort: 'IML',
+            lectureType: 'T',
+            timeRange: '10:20-11:10',
+            status: 'Present',
+            facultyInitials: 'SM',
+          },
+        ],
+      },
+      weeklyRoutine: [],
+      dailyRoutine: [],
+      exams: [],
+      results: [],
+      fees: [],
+      events: [],
+      notices: [],
+      holidays: [],
+      academic: {
+        totalAssignments: 0,
+        submittedAssignments: 0,
+        subjects: [],
+        recentContent: [],
+      },
+    };
+
+    const filtered = deriveSubjectsAndTrend(snap, '2027-01-10');
+    expect(filtered.overallPresent).toBe(2);
+    expect(filtered.overallTotal).toBe(2);
+    expect(filtered.trend.map((t) => t.dateIso)).toEqual(['2027-01-10', '2027-01-11']);
+    expect(filtered.subjects.map((s) => s.shortCode)).toEqual(['IML']);
+  });
+
   it('hasEndSemExamsFinished ignores MST exams and previous semesters before semesterStart', () => {
     const baseExam: Omit<ExamDateItem, 'examType' | 'isoDate' | 'dateStr'> = {
       subjectShort: 'CS101',

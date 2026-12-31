@@ -16,54 +16,45 @@ interface ResultsPanelProps {
   animateKey?: number | string;
 }
 
-function formatExamLabel(raw: string): string {
+const CANONICAL_EXAMS = ['MST-1', 'MST-2', 'End-Sem'] as const;
+type CanonicalExam = (typeof CANONICAL_EXAMS)[number];
+
+function canonicalExamSlot(raw: string): CanonicalExam | null {
   const trimmed = raw.trim().replace(/\s+/g, ' ');
-  if (!trimmed) return '';
+  if (!trimmed) return null;
   if (/^(?:final\s*exam|end[\s-]*sem|final)$/i.test(trimmed)) return 'End-Sem';
-  const mstMatch = trimmed.match(/^mst[\s-]*(\d+)$/i);
-  if (mstMatch) return `MST-${mstMatch[1]}`;
-  return trimmed;
+  if (/^mst[\s-]*1$/i.test(trimmed)) return 'MST-1';
+  if (/^mst[\s-]*2$/i.test(trimmed)) return 'MST-2';
+  return null;
 }
 
 export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
   const allResultGroups = useMemo<ExamResultGroup[]>(() => {
     const byKey = new Map<string, ExamResultGroup>();
-    const add = (g: ExamResultGroup, overwrite: boolean) => {
+    for (const g of snapshot.results ?? []) {
       const sem = normalizeSemesterLabel(g.semester) || g.semester || 'Sem 1';
       const examType = (g.examType || '').trim();
-      if (!examType || !g.subjects.length) return;
+      if (!examType || !g.subjects.length) continue;
       const key = `${sem.toLowerCase()}||${examType.toLowerCase()}`;
-      if (overwrite || !byKey.has(key)) {
-        byKey.set(key, { ...g, semester: sem, examType });
-      }
-    };
-    for (const arch of Object.values(snapshot.semesterArchives ?? {})) {
-      for (const g of arch.results ?? []) add(g, false);
+      byKey.set(key, { ...g, semester: sem, examType });
     }
-    for (const g of snapshot.results ?? []) add(g, true);
     return Array.from(byKey.values()).sort((a, b) => {
       const diff = getSemesterNumber(a.semester) - getSemesterNumber(b.semester);
       return diff !== 0 ? diff : a.examType.localeCompare(b.examType);
     });
-  }, [snapshot.results, snapshot.semesterArchives]);
+  }, [snapshot.results]);
 
   const allFinalResults = useMemo<FinalProvisionalResult[]>(() => {
     const byKey = new Map<string, FinalProvisionalResult>();
-    const add = (r: FinalProvisionalResult, overwrite: boolean) => {
+    for (const r of snapshot.finalResults ?? []) {
       const sem = normalizeSemesterLabel(r.semester) || r.semester || 'Latest Semester';
       const key = sem.toLowerCase();
-      if (overwrite || !byKey.has(key)) {
-        byKey.set(key, { ...r, semester: sem });
-      }
-    };
-    for (const arch of Object.values(snapshot.semesterArchives ?? {})) {
-      for (const r of arch.finalResults ?? []) add(r, false);
+      byKey.set(key, { ...r, semester: sem });
     }
-    for (const r of snapshot.finalResults ?? []) add(r, true);
     return Array.from(byKey.values()).sort(
       (a, b) => getSemesterNumber(a.semester) - getSemesterNumber(b.semester),
     );
-  }, [snapshot.finalResults, snapshot.semesterArchives]);
+  }, [snapshot.finalResults]);
 
   const sortedSpiCpiHistory = useMemo(
     () =>
@@ -98,9 +89,6 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
     for (const r of allFinalResults) add(r.semester);
     for (const s of snapshot.resultSemesters ?? []) add(s);
     for (const s of snapshot.spiCpiHistory ?? []) add(s.semester);
-    for (const arch of Object.values(snapshot.semesterArchives ?? {})) {
-      add(arch.semester);
-    }
     add(snapshot.identity.semester);
 
     const list = Array.from(map.values()).sort(
@@ -112,7 +100,6 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
     allFinalResults,
     snapshot.resultSemesters,
     snapshot.spiCpiHistory,
-    snapshot.semesterArchives,
     snapshot.identity.semester,
   ]);
 
@@ -146,25 +133,40 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
     return Array.from(new Set(matches));
   }, [allResultGroups, selectedSem]);
 
-  const [selectedExamType, setSelectedExamType] = useState<string>('');
+  const slotMatchMap = useMemo(() => {
+    const map = new Map<CanonicalExam, string>();
+    for (const et of examTypesForSem) {
+      const slot = canonicalExamSlot(et);
+      if (slot && !map.has(slot)) {
+        map.set(slot, et);
+      }
+    }
+    return map;
+  }, [examTypesForSem]);
+
+  const [selectedCanonicalExam, setSelectedCanonicalExam] = useState<CanonicalExam | null>(null);
   const [resultsMode, setResultsMode] = useState<'internal' | 'final'>('internal');
 
-  const effectiveExamType =
-    selectedExamType && examTypesForSem.includes(selectedExamType)
-      ? selectedExamType
-      : (examTypesForSem[examTypesForSem.length - 1] ?? '');
+  const defaultCanonicalExam = useMemo<CanonicalExam>(() => {
+    for (let i = CANONICAL_EXAMS.length - 1; i >= 0; i--) {
+      if (slotMatchMap.has(CANONICAL_EXAMS[i])) return CANONICAL_EXAMS[i];
+    }
+    return 'MST-1';
+  }, [slotMatchMap]);
+
+  const activeCanonicalExam: CanonicalExam = selectedCanonicalExam ?? defaultCanonicalExam;
 
   const activeResultGroup = useMemo(() => {
-    const inSem = allResultGroups.filter(
-      (r) => r.semester.toLowerCase() === selectedSem.toLowerCase(),
-    );
-    if (inSem.length === 0) return null;
+    const rawExamType = slotMatchMap.get(activeCanonicalExam);
+    if (!rawExamType) return null;
     return (
-      inSem.find((r) => r.examType === effectiveExamType) ??
-      inSem[inSem.length - 1] ??
-      null
+      allResultGroups.find(
+        (r) =>
+          r.semester.toLowerCase() === selectedSem.toLowerCase() &&
+          r.examType === rawExamType,
+      ) ?? null
     );
-  }, [allResultGroups, selectedSem, effectiveExamType]);
+  }, [allResultGroups, selectedSem, slotMatchMap, activeCanonicalExam]);
 
   const selectedSemSpi = useMemo(() => {
     if (activeResultGroup?.spi) return activeResultGroup.spi;
@@ -201,40 +203,59 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
     });
   }, [allFinalResults, sortedSpiCpiHistory]);
 
-  const latestCpi =
-    sortedSpiCpiHistory.length > 0
-      ? sortedSpiCpiHistory[sortedSpiCpiHistory.length - 1].cpi.toFixed(2)
-      : null;
+  const latestCpiEntry = [...sortedSpiCpiHistory]
+    .reverse()
+    .find((item) => item.cpi > 0);
+  const latestCpi = latestCpiEntry
+    ? latestCpiEntry.cpi.toFixed(2)
+    : snapshot.identity.cgpa || '—';
 
   const handleSelectSemester = (sem: string) => {
     setSelectedSem(sem);
     setResultsMode('internal');
-    const types = allResultGroups
-      .filter((r) => r.semester.toLowerCase() === sem.toLowerCase())
-      .map((r) => r.examType);
-    setSelectedExamType(types.length > 0 ? types[types.length - 1] : '');
+    setSelectedCanonicalExam(null);
   };
 
   return (
     <div className="space-y-4">
-      {/* Option A3 Unified Control Card */}
+      {/* F1 Unified Controls Card */}
       <div className="spine-card p-3 sm:p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div
             data-no-tab-swipe
             className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] p-[3px]"
           >
-            <div className="relative inline-flex items-center">
+            <button
+              type="button"
+              onClick={() => setResultsMode('internal')}
+              className={`h-8 px-3.5 rounded-full text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                resultsMode === 'internal'
+                  ? 'bg-[var(--brand-spine)] text-white dark:text-[#101218] font-bold'
+                  : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-ink)] font-semibold'
+              }`}
+            >
+              Exams
+            </button>
+            <button
+              type="button"
+              onClick={() => setResultsMode('final')}
+              className={`h-8 px-3.5 rounded-full text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                resultsMode === 'final'
+                  ? 'bg-[var(--brand-spine)] text-white dark:text-[#101218] font-bold'
+                  : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-ink)] font-semibold'
+              }`}
+            >
+              Final Result
+            </button>
+          </div>
+
+          {resultsMode === 'internal' ? (
+            <div className="relative inline-flex items-center shrink-0" data-no-tab-swipe>
               <select
                 value={selectedSem}
-                onFocus={() => setResultsMode('internal')}
                 onChange={(e) => handleSelectSemester(e.target.value)}
                 aria-label="Select semester"
-                className={`h-8 w-auto rounded-full pl-3 pr-7 text-xs font-bold appearance-none cursor-pointer transition-colors tnum focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 ${
-                  resultsMode === 'internal'
-                    ? 'bg-[var(--brand-spine)] text-white dark:text-[#101218]'
-                    : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-ink)]'
-                }`}
+                className="h-8 w-auto rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] pl-3 pr-7 text-xs font-bold text-[var(--text-ink)] appearance-none cursor-pointer transition-colors hover:border-[var(--brand-spine)]/60 focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 focus:border-[#F08A38] tnum"
               >
                 {semesters.map((sem) => (
                   <option
@@ -247,67 +268,43 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
                 ))}
               </select>
               <ChevronsUpDown
-                className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${
-                  resultsMode === 'internal'
-                    ? 'text-white/90 dark:text-[#101218]/80'
-                    : 'text-[var(--text-mute)]'
-                }`}
-                aria-hidden="true"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setResultsMode('final')}
-              className={`h-8 px-3 rounded-full text-xs whitespace-nowrap transition-colors cursor-pointer ${
-                resultsMode === 'final'
-                  ? 'bg-[var(--brand-spine)] text-white dark:text-[#101218] font-bold'
-                  : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-ink)] font-semibold'
-              }`}
-            >
-              Final Result
-            </button>
-          </div>
-
-          {resultsMode === 'internal' ? (
-            activeResultGroup && (
-              <span className="text-[11px] font-semibold text-[var(--text-mute)] tnum shrink-0">
-                {activeResultGroup.subjects.length}{' '}
-                {activeResultGroup.subjects.length === 1 ? 'subject' : 'subjects'}
-              </span>
-            )
-          ) : (
-            <span className="text-[11px] font-semibold text-[var(--text-mute)] tnum shrink-0">
-              {latestCpi ? `CGPA ${latestCpi}` : 'All Sems'}
-            </span>
-          )}
-        </div>
-
-        {resultsMode === 'internal' && examTypesForSem.length > 0 && (
-          <div className="pt-2.5 border-t border-[var(--border-rule)] flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[var(--text-mute)]">Exam</span>
-            <div className="relative inline-flex items-center" data-no-tab-swipe>
-              <select
-                value={effectiveExamType}
-                onChange={(e) => setSelectedExamType(e.target.value)}
-                aria-label="Select exam type"
-                className="h-8 w-auto rounded-full bg-[var(--bg-inset)] border border-[var(--border-strong)] pl-3 pr-7 text-xs font-bold text-[var(--text-ink)] appearance-none cursor-pointer transition-colors hover:border-[var(--brand-spine)]/60 focus:outline-none focus:ring-2 focus:ring-[#F08A38]/40 focus:border-[#F08A38]"
-              >
-                {examTypesForSem.map((et) => (
-                  <option
-                    key={et}
-                    value={et}
-                    className="bg-[var(--bg-paper-solid)] text-[var(--text-ink)]"
-                  >
-                    {formatExamLabel(et)}
-                  </option>
-                ))}
-              </select>
-              <ChevronsUpDown
                 className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-mute)]"
                 aria-hidden="true"
               />
             </div>
+          ) : (
+            <span className="h-8 inline-flex items-center rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] px-3 text-xs font-bold text-[var(--text-ink)] tnum shrink-0">
+              CGPA {latestCpi}
+            </span>
+          )}
+        </div>
+
+        {resultsMode === 'internal' && (
+          <div
+            data-no-tab-swipe
+            className="grid grid-cols-3 gap-2 pt-2.5 border-t border-[var(--border-rule)]"
+          >
+            {CANONICAL_EXAMS.map((slot) => {
+              const hasData = slotMatchMap.has(slot);
+              const isActive = activeCanonicalExam === slot;
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  onClick={() => setSelectedCanonicalExam(slot)}
+                  aria-pressed={isActive}
+                  className={`h-8 rounded-full text-xs whitespace-nowrap transition-all cursor-pointer border ${
+                    isActive
+                      ? 'border-[var(--brand-spine)] bg-[var(--brand-soft)] text-[var(--brand-spine)] font-bold'
+                      : hasData
+                        ? 'spine-control border-[var(--border-rule)] text-[var(--text-secondary)] hover:text-[var(--text-ink)] font-semibold'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-mute)] font-semibold opacity-45 hover:opacity-75'
+                  }`}
+                >
+                  {slot}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -511,7 +508,7 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
             <div className="spine-card p-8 text-center space-y-2">
               <Award className="mx-auto h-7 w-7 text-[var(--text-mute)]" />
               <div className="text-sm font-bold text-[var(--text-ink)]">
-                No exam results published for {selectedSem} yet.
+                No {activeCanonicalExam} results published for {selectedSem} yet.
               </div>
             </div>
           ) : (
@@ -549,6 +546,17 @@ export function ResultsPanel({ snapshot, animateKey }: ResultsPanelProps) {
                     </div>
                   </div>
                 </div>
+              </div>
+
+              {/* 1C+D Subjects Hairline Divider + Count Pill */}
+              <div className="flex items-center gap-2.5 px-1">
+                <span className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[var(--text-mute)] shrink-0">
+                  Subjects
+                </span>
+                <div className="h-px flex-1 bg-[var(--border-subtle)]" aria-hidden="true" />
+                <span className="rounded-full bg-[var(--bg-inset)] border border-[var(--border-rule)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--text-secondary)] tnum shrink-0">
+                  {activeResultGroup.subjects.length}
+                </span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">

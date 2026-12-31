@@ -124,6 +124,15 @@ export function PortalShell() {
     router.replace('/login');
   }, [router]);
 
+  const handleAdvanceSemesterStart = useCallback((nextStart: string) => {
+    setSettings((prev) => {
+      if (prev.semesterStart >= nextStart) return prev;
+      const next = { ...prev, semesterStart: nextStart };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
   const {
     syncStage,
     isSyncing,
@@ -138,8 +147,6 @@ export function PortalShell() {
     syncWholePortalRef,
     fetchSingleDateLog,
     handleVerifyPortal,
-    archiveCurrentSemester,
-    deleteSemesterArchive,
     clearSyncBanner,
   } = usePortalSync({
     snapshot,
@@ -148,6 +155,7 @@ export function PortalShell() {
     activePage,
     triggerEntranceReplay,
     onRequireLogin: handleRequireLogin,
+    onAdvanceSemesterStart: handleAdvanceSemesterStart,
   });
 
   usePortalHydration({
@@ -418,7 +426,7 @@ export function PortalShell() {
     if (!snapshot) {
       return { subjects: [], trend: [], overallPresent: 0, overallTotal: 0 };
     }
-    const base = deriveSubjectsAndTrend(snapshot);
+    const base = deriveSubjectsAndTrend(snapshot, settings.semesterStart);
     const sorted = [...base.subjects];
     if (settings.subjectSort === 'high-low') {
       sorted.sort((a, b) => b.portalPct - a.portalPct);
@@ -426,7 +434,7 @@ export function PortalShell() {
       sorted.sort((a, b) => a.portalPct - b.portalPct);
     }
     return { ...base, subjects: sorted };
-  }, [snapshot, settings.subjectSort]);
+  }, [snapshot, settings.subjectSort, settings.semesterStart]);
 
   const logDaysCount = useMemo(() => {
     if (!snapshot) return 0;
@@ -714,7 +722,6 @@ export function PortalShell() {
               semesterStart={settings.semesterStart}
               isDark={isDarkTheme}
               animateKey={tabAnimKeys.attendance}
-              onArchiveSemester={(label) => void archiveCurrentSemester(label)}
             />
           )}
 
@@ -763,8 +770,6 @@ export function PortalShell() {
               onVerifyPortal={() => void handleVerifyPortal()}
               onOpenTour={() => setTourOpen(true)}
               onOpenPrivacy={() => setPrivacyOpen(true)}
-              onArchiveSemester={(label) => void archiveCurrentSemester(label)}
-              onDeleteArchive={(semKey) => void deleteSemesterArchive(semKey)}
               animateKey={tabAnimKeys[activePage]}
             />
           )}
